@@ -3,23 +3,26 @@
 Run from the repository root: python -m scripts.check_model
 """
 
-import json
-import os
 import sys
 import time
 
-from backend.judge import JUDGE_SYSTEM, JudgeUnavailable, completion, parse_evaluation
+from backend.judge import JudgeUnavailable, completion, parse_evaluation, providers
+from backend.judge_runtime import RuntimeCheckError, check_ready
+from backend.prompts import judge_prompt
 from pydantic import ValidationError
 
 
 def main():
-    base_url = os.getenv("THEMIS_BASE_URL", "").strip()
-    model = os.getenv("THEMIS_MODEL", "").strip()
-    if not base_url or not model:
-        print("Set THEMIS_BASE_URL and THEMIS_MODEL in the root .env first.")
+    candidates = providers({"allow_fallback": False})
+    if not candidates:
+        print("Set THEMIS_MODEL and either THEMIS_SPACE_URL or THEMIS_BASE_URL in the root .env.")
         return 2
-    provider = ("Fine-tuned judge", base_url.rstrip("/") + "/chat/completions",
-                model, os.getenv("THEMIS_API_KEY", ""))
+    provider = candidates[0]
+    try:
+        check_ready(provider, "")
+    except (RuntimeCheckError, ValueError) as exc:
+        print(f"FAIL: {exc}")
+        return 1
     submission = {
         "case_summary": "Fictional moot: a university prohibits all student meetings for one semester after one disruption. The order gives no individual reasons or appeal.",
         "legal_issue": "Whether the blanket restriction is proportionate and procedurally fair.",
@@ -30,23 +33,24 @@ def main():
     }
     for label, pending in (("opening", False), ("bench answer", True)):
         if pending:
+            submission.pop("opposing_last_argument", None)
             submission["judge_last_response"] = "What narrower measure would protect students?"
             submission["current_argument"] = "Require advance notice, separate groups where a specific conflict is evidenced, and permit a prompt appeal. These safeguards address the identified disruption while allowing peaceful meetings."
         start = time.monotonic()
         try:
-            result = parse_evaluation(completion(provider, [
-                {"role": "system", "content": JUDGE_SYSTEM},
-                {"role": "user", "content": json.dumps(submission)},
-            ]))
+            result = parse_evaluation(completion(provider, judge_prompt(submission)))
             bench_score = result["delta_scores"]["bench_handling"]
             if (pending and bench_score is None) or (not pending and bench_score is not None):
                 print(f"FAIL {label}: bench_handling must be null only when no question is pending.")
                 return 1
+        except RuntimeCheckError as exc:
+            print(f"FAIL {label}: {exc}")
+            return 1
         except (JudgeUnavailable, ValidationError, ValueError):
-            print(f"FAIL {label}: check the connection, loaded adapter, chat template and JSON output. No fallback was used.")
+            print(f"FAIL {label}: check the connection, loaded model, prompt and JSON output. No fallback was used.")
             return 1
         print(f"PASS {label}: valid assessment in {time.monotonic() - start:.1f}s")
-    print("Connection and schema passed. Complete a hearing and evaluate held-out examples before relying on scores.")
+    print("Connection and both assessment checks passed.")
     return 0
 
 

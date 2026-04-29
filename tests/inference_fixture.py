@@ -10,19 +10,26 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
         self.end_headers()
-        self.wfile.write(b"test fixture")
+        self.wfile.write(b'{"data":[{"id":"test-fixture"}]}' if self.path == "/v1/models" else b"test fixture")
 
     def do_POST(self):
         payload = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-        prompt = payload['messages'][-1]['content']
-        if 'delta_scores' in payload['messages'][0]['content']:
-            data = json.loads(prompt)
-            followup = 'FOLLOWUP' in data['current_argument']
-            score = 2 if data['side'] == 'petitioner' or 'TIE:' in data['current_argument'] else 1
-            content = json.dumps({'delta_scores': {'legal_application': score, 'issue_relevance': score, 'argument_flow': score, 'bench_handling': score if data.get('judge_last_response') else None}, 'judge_response': 'Counsel, explain why the safeguard is insufficient.' if followup else 'The submission applies the issue to the facts. The bench will hear the other side.', 'speaker_switch': not followup, 'judge_notes': 'Test fixture: assessment for deterministic flow verification.'})
+        if self.path == "/tokenize":
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps({"count": len(payload["prompt"].split())}).encode())
+            return
+        raw = self.path.endswith("/completions") and "prompt" in payload
+        if raw:
+            prompt = payload["prompt"]
+            argument = prompt.split("### CurrentArgument:\n", 1)[1].split("\n\n### Judge Response:")[0]
+            followup = "FOLLOWUP" in argument
+            score = 2 if "### Side:\nPETITIONER" in prompt or "TIE:" in argument else 1
+            pending = "### Previous Judge Response:\nNone\n" not in prompt
+            content = json.dumps({'delta_scores': {'legal_application': score, 'issue_relevance': score, 'argument_flow': score, 'bench_handling': score if pending else None}, 'judge_response': 'Counsel, explain why the safeguard is insufficient.' if followup else 'The submission applies the issue to the facts. The bench will hear the other side.', 'speaker_switch': not followup, 'judge_notes': 'Test fixture: assessment for deterministic flow verification.'})
         else:
             content = 'The respondent submits that the measure must be considered alongside safeguards. The petitioner has not shown why targeted safeguards would be insufficient. The court should examine necessity on the supplied facts rather than presume every restriction invalid.'
-        response = json.dumps({'choices': [{'message': {'content': content}}]}).encode()
+        response = json.dumps({'choices': [{'text': content} if raw else {'message': {'content': content}}]}).encode()
         self.send_response(200)
         self.send_header('Content-Type', 'application/json')
         self.end_headers()

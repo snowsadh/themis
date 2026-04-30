@@ -1,6 +1,10 @@
 # Connect your trained judge
 
-**Start locally if you can recover a GGUF export.** Themis needs an inference server, but that server can run on your own machine. Rent a GPU only after identifying the saved files and checking local response speed. No checkpoint is included in this repository, so no live fine-tuned result has been verified.
+## Hugging Face ZeroGPU
+
+The [judge Space](https://huggingface.co/spaces/snowsadh/themis-judge) uses the published [merged model and tokenizer](https://huggingface.co/snowsadh/themis-judge-3b/tree/76dcb54684386249494d3c81fdb9183d721ca90d). The local backend reads `THEMIS_SPACE_URL` and `THEMIS_MODEL` from the root `.env`. It authenticates with `THEMIS_API_KEY` or the local Hugging Face login. The CPU-only `/check` call verifies the model and input budget. The `/judge` call runs one greedy generation. The backend parses that text using the ordinary assessment schema.
+
+The Space source is in `space/`. While signed in as the owner, run `python -m scripts.check_model` to verify an opening and a bench follow-up. To serve the judge on another host, clear `THEMIS_SPACE_URL` and follow the appropriate route below.
 
 ## 1. Recover the training output
 
@@ -23,7 +27,7 @@ tokenizer.save_pretrained("themis-adapter")
 model.save_pretrained_gguf("themis-gguf", tokenizer, quantization_method="q4_k_m")
 ```
 
-Run this in the training environment with its compatible dependencies. Export can require substantially more memory and disk than serving the final file. Preserve the training chat template, beginning/end tokens and tokenizer: incorrect formatting can turn a good checkpoint into repeated or malformed output. For full-precision merged export, Unsloth provides `model.save_pretrained_merged("themis-merged", tokenizer, save_method="merged_16bit")`. [Unsloth export documentation](https://unsloth.ai/docs/basics/inference-and-deployment/saving-to-gguf)
+Run this in the training environment with its compatible dependencies. Export can require substantially more memory and disk than serving the final file. Preserve the historical prompt format, beginning/end tokens and tokenizer: incorrect formatting can turn a good checkpoint into repeated or malformed output. For full-precision merged export, Unsloth provides `model.save_pretrained_merged("themis-merged", tokenizer, save_method="merged_16bit")`. [Unsloth export documentation](https://unsloth.ai/docs/basics/inference-and-deployment/saving-to-gguf)
 
 ## 2A. Serve a full GGUF locally
 
@@ -34,12 +38,12 @@ llama-server \
   --model /absolute/path/to/themis-Q4_K_M.gguf \
   --alias themis \
   --host 127.0.0.1 --port 8080 \
-  --ctx-size 32768 --parallel 1
+  --ctx-size 2048 --parallel 1
 ```
 
-Use at least a 32K-token context as a starting point for full imported briefs, provided your checkpoint and available memory support it. This is not a validated training limit or a guarantee that every document fits: token counts depend on language and formatting. The app accepts up to 30,000 characters of facts and 60,000 characters across the case fields, then adds submission context and reserves up to 900 output tokens. Measure your longest custom case with the actual tokenizer. A smaller context requires explicitly narrowing and reviewing the brief before the hearing; do not silently truncate the proposition. For a supported GPU build, configure layer offloading to fit available memory.
+The judge receives a raw completion prompt with the historical training headings. The training context was 2,048 tokens. The backend reserves 512 tokens for the reply and checks the remaining budget when the runtime exposes its tokenizer. Use the tokenizer that matches the deployed checkpoint.
 
-The server normally reads the chat template from the GGUF. If it is absent or wrong, use the actual training template with `--jinja --chat-template-file /absolute/path/to/training-template.jinja`. Do not guess a replacement. Confirm the model has loaded:
+Confirm the model has loaded:
 
 ```bash
 curl --fail http://127.0.0.1:8080/v1/models
@@ -71,7 +75,7 @@ vllm serve "$THEMIS_BASE_MODEL" \
   --api-key "$THEMIS_SERVING_KEY"
 ```
 
-Use the adapter's rank (or the smallest supported limit covering all its ranks). vLLM exposes the base and adapter separately; `themis` selects the trained adapter. Confirm compatibility for adapters with modified embeddings, vocabulary, or extra saved modules. If your saved tokenizer lacks the training template, recover it and pass vLLM's `--chat-template` file. [vLLM LoRA serving](https://docs.vllm.ai/en/stable/features/lora/), [server arguments](https://docs.vllm.ai/en/stable/cli/serve/)
+Use the adapter's rank (or the smallest supported limit covering all its ranks). vLLM exposes the base and adapter separately; `themis` selects the trained adapter. Confirm compatibility for adapters with modified embeddings, vocabulary, or extra saved modules. Use raw completions for the judge so chat role headers are not inserted into the training prefix. [vLLM LoRA serving](https://docs.vllm.ai/en/stable/features/lora/), [server arguments](https://docs.vllm.ai/en/stable/cli/serve/)
 
 For a remote machine, keep inference private and forward it over SSH. Replace the host, username, port and key with the actual connection details:
 
@@ -125,10 +129,8 @@ With Themis's Python environment active, from the repository root:
 python -m scripts.check_model
 ```
 
-This sends two small fictional submissions directly to `THEMIS_BASE_URL`, checks the same strict assessment schema as the app, checks bench-question scoring and reports latency. It never selects OpenAI or another fallback and never prints credentials or provider response bodies. A paid primary host may charge for these two inference calls.
+This sends two small fictional submissions directly to the configured judge, checks the same strict assessment schema as the app, checks bench-question scoring and reports latency. It never selects OpenAI or another fallback and never prints credentials or provider response bodies. A paid primary host may charge for these two inference calls.
 
 Then complete a three-round, two-player hearing with fallback disabled. Check follow-ups, a respondent submission, retry after disconnecting the server, and the downloaded transcript. Repeat with your longest custom brief. Run solo separately if counsel is configured. `/health` reports configuration only; the fixture-based browser tests do not validate your checkpoint.
 
-Before relying on the marks, evaluate held-out submissions for legal accuracy, invented authorities, valid JSON rate, treatment of both sides, bench handling, and warm/cold latency. Compare with the base model and retain the exact checkpoint, tokenizer, template, runtime version and evaluation results. Passing the smoke check proves connection and output shape, not legal quality or calibrated scores.
-
-**Still needed to choose the exact route:** the saved output path or model repository, file format, training notebook/template, and your machine's RAM/GPU/VRAM. No cloud instance or paid service has been provisioned.
+Record the checkpoint, tokenizer and runtime version used for the live check so the deployment can be matched to the model you tested.

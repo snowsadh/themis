@@ -70,3 +70,30 @@ async def transcribe(request: Request):
     if not text:
         raise HTTPException(422, "No speech was detected. Try recording again.")
     return {"text": text}
+
+
+class Speech(BaseModel):
+    text: str = Field(min_length=1, max_length=6000)
+    speaker: Literal["judge", "counsel"] = "judge"
+    character: Literal["phoenix", "maya"] | None = None
+    delivery: Literal["calm", "confident", "concerned", "firm"] | None = None
+
+
+@router.post("/speak")
+async def speak(speech: Speech):
+    text = speech.text.strip()
+    if not text:
+        raise HTTPException(422, "There is no text to read aloud.")
+    model = os.getenv("FISH_TTS_MODEL") or "s3-pro"
+    if speech.speaker == "counsel" and speech.delivery and model.startswith(("s3", "s2")):
+        text = f"[{speech.delivery}] {text}"
+    payload = {"text": text, "format": "mp3"}
+    if speech.character:
+        payload["reference_id"] = SOLO_VOICES[speech.character][speech.speaker]
+    else:
+        default = WARM_MATURE_MALE if speech.speaker == "judge" else SARAH
+        payload["reference_id"] = os.getenv(f"FISH_{speech.speaker.upper()}_VOICE_ID") or default
+    result = await fish_request("tts", model, json=payload)
+    if not result.content or not result.headers.get("content-type", "").startswith("audio/"):
+        raise HTTPException(502, "Fish Audio returned unreadable audio.")
+    return Response(result.content, media_type="audio/mpeg", headers={"Cache-Control": "no-store"})

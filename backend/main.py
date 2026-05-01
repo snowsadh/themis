@@ -14,8 +14,10 @@ from .cases import MAX_CASE_CHARACTERS, extract_document, read_upload, search_ca
 from .judge import providers
 from .judge_runtime import ContextLimitError, RuntimeCheckError, check_ready
 from .prompts import judge_prompt
+from .voice import router as voice_router, voice_configured
 
 app = FastAPI(title="Themis", docs_url="/docs")
+app.include_router(voice_router)
 app.add_middleware(CORSMiddleware, allow_origins=os.getenv("ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(","), allow_methods=["GET", "POST"], allow_headers=["Content-Type"])
 
 
@@ -80,7 +82,7 @@ async def invalid_request(_request, _exc):
 
 @app.get("/health")
 def health():
-    return {"status": "ok", **configuration_status()}
+    return {"status": "ok", "fish_audio_configured": voice_configured(), **configuration_status()}
 
 
 @app.post("/judge/check")

@@ -1,24 +1,26 @@
 import { useEffect, useRef, useState } from "react";
 import GameDialog from "./GameDialog";
 
-export default function BringCase({ onClose, onReady }) {
-  const [title, setTitle] = useState("");
-  const [text, setText] = useState("");
-  const [issues, setIssues] = useState("");
-  const [authorities, setAuthorities] = useState("");
-  const [files, setFiles] = useState([]);
+export default function BringCase({ onClose, onReady, initialCase }) {
+  const [title, setTitle] = useState(initialCase?.title || "");
+  const [text, setText] = useState(initialCase?.facts || "");
+  const [issues, setIssues] = useState(initialCase?.issues.join("\n") || "");
+  const [authorities, setAuthorities] = useState(initialCase?.precedents.join("\n") || "");
+  const [files, setFiles] = useState(initialCase?.source_files || []);
   const [warnings, setWarnings] = useState([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [review, setReview] = useState(false);
+  const [review, setReview] = useState(!!initialCase);
   const controller = useRef(null);
   useEffect(() => () => controller.current?.abort(), []);
   const limit = 30000;
   const close = () => {
-    if (busy || text) {
+    const dirty = title !== (initialCase?.title || "") || text !== (initialCase?.facts || "") ||
+      issues !== (initialCase?.issues.join("\n") || "") || authorities !== (initialCase?.precedents.join("\n") || "");
+    if (busy || dirty) {
       if (
         !window.confirm(
-          "Close this case file? Your unsaved import will be cleared.",
+          "Close this case file? Unsaved changes will be lost.",
         )
       )
         return;
@@ -135,7 +137,8 @@ export default function BringCase({ onClose, onReady }) {
       return;
     }
     onReady({
-      id: `custom-${crypto.randomUUID()}`,
+      ...initialCase,
+      id: initialCase?.id || `custom-${crypto.randomUUID()}`,
       title: title.trim(),
       facts: text.trim(),
       issues: questions,
@@ -149,7 +152,7 @@ export default function BringCase({ onClose, onReady }) {
   }
   return (
     <GameDialog
-      title="Bring your own case"
+      title={initialCase ? "Edit case file" : "Bring your own case"}
       onClose={close}
       className="import-dialog"
     >
@@ -158,14 +161,18 @@ export default function BringCase({ onClose, onReady }) {
           §
         </div>
         <div>
-          <h2>
-            Your moot.
-            <br />
-            Your courtroom.
-          </h2>
-          <p>Proposition, clarifications, annexures. Bring the paperwork.</p>
+          <h2>{review ? "Review your case file" : "Add a case"}</h2>
+          <p>
+            {review
+              ? "Edit the facts and questions before filing."
+              : "Upload your moot documents or paste the case text."}
+          </p>
         </div>
       </div>
+      {!initialCase && <ol className="import-steps" aria-label="Filing progress">
+        <li aria-current={!review ? "step" : undefined}>1 · Documents</li>
+        <li aria-current={review ? "step" : undefined}>2 · Review and file</li>
+      </ol>}
       {!review && (
         <>
           <label
@@ -220,8 +227,8 @@ export default function BringCase({ onClose, onReady }) {
             Review case file →
           </button>
           <p className="form-note">
-            Text is extracted locally by this backend. Nothing is filed
-            permanently. Scanned PDFs need selectable text.
+            The backend extracts text from your files. Scanned PDFs need
+            selectable text.
           </p>
         </>
       )}
@@ -285,16 +292,16 @@ export default function BringCase({ onClose, onReady }) {
             />
           </label>
           <p className="form-note">
-            Check extraction before playing. The reviewed text and your
-            arguments go to the configured model when you submit in court.
+            Adding a case saves the reviewed text in this browser. The brief and
+            your arguments go to the configured model when you submit in court.
           </p>
           <div className="button-row">
             <button
               type="button"
               className="quiet-button"
-              onClick={() => setReview(false)}
+              onClick={initialCase ? close : () => setReview(false)}
             >
-              Back to documents
+              {initialCase ? "Cancel" : "Back to documents"}
             </button>
             <button
               className="primary-button"
@@ -305,7 +312,7 @@ export default function BringCase({ onClose, onReady }) {
                 text.length > limit
               }
             >
-              Choose counsel →
+              {initialCase ? "Save changes" : "Add case →"}
             </button>
           </div>
         </form>

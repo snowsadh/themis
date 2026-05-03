@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 184" preserveAspectRatio="none">
+  <defs>
+    <pattern id="panels" width="68" height="150" patternUnits="userSpaceOnUse"><path d="M1 0v150" stroke="#835194"/></pattern>
+    <g id="window"><path d="M0 132V31Q0 3 34 3t34 28v101z" fill="#27d3d1" stroke="#35203f" stroke-width="5"/><path d="M34 5v126M2 53h65" stroke="#51406b" stroke-width="4"/><path d="m6 105 23-35v13l-23 36zm33-55 20-32 3 5-23 37z" fill="#9cf1df"/></g>
+    <g id="sconce"><path d="M0 32v14h9" fill="none" stroke="#31203f" stroke-width="4"/><path d="M-5 18h13l3 14H-8z" fill="#ffd982"/></g>
+  </defs>
+  <path fill="#71448a" d="M0 0h840v184H0z"/><path fill="url(#panels)" d="M0 0h840v184H0z"/>
+  <path fill="#563568" d="M300 0h240l-17 135H317z"/><path fill="#8c5898" d="M326 0h188l-8 91H333z"/>
+  <use href="#window" x="31" y="-4"/><use href="#window" x="741" y="-4"/>
+  <use href="#sconce" x="230" y="8"/><use href="#sconce" x="602" y="8"/>
+  <path fill="#352340" d="M0 124h840v60H0z"/><path fill="#bb5178" d="M0 122h840v4H0z"/>
+  <path fill="#9d4471" d="M0 169h840v15H0z"/><path fill="#e57487" d="m363 169-23 15h160l-23-15z"/>
+  <path fill="#fb918c" d="M405 20h30v3h-13v15h-4V23h-13z"/><path d="m405 24-5 10h10zm30 0-5 10h10z" fill="none" stroke="#fb918c" stroke-width="1.6"/>
+</svg>

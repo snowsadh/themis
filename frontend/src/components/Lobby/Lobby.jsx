@@ -1,385 +1,387 @@
+import Brand from "../Brand";
 import { useEffect, useRef, useState } from "react";
 import { CASES } from "../../data/cases";
+import {
+  caseFile,
+  caseOverview,
+  filterCases,
+  readCustomCases,
+  readSetupDraft,
+  saveSetupDraft,
+  writeCustomCase,
+} from "../../data/library";
 import { api } from "../../utils/api";
-import CourtStage from "../CourtStage";
 import CaseSetup from "../CaseSetup";
 import BringCase from "../BringCase";
 import GameDialog from "../GameDialog";
 import ConnectionSettings from "../ConnectionSettings";
+import DocketPick from "./DocketPick";
 import "./Lobby.css";
+
+const pageSize = 12;
+const drills = CASES.map((item) => ({
+  ...item,
+  source_label: "Fictional quick drill",
+  brief_note: "A fictional warm-up proposition from the original practice set.",
+}));
+const folderColors = {
+  "Constitutional rights": "violet",
+  "Criminal procedure": "violet",
+  "Courts & judicial review": "violet",
+  Education: "green",
+  "Work & equality": "green",
+  "Speech & media": "amber",
+  "Commercial & property": "amber",
+  "Your moot": "green",
+};
 
 export default function Lobby() {
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("");
-  const [offset, setOffset] = useState(0);
-  const [data, setData] = useState({ items: [], total: 0, categories: [] });
-  const [loading, setLoading] = useState(true);
+  const [visible, setVisible] = useState(pageSize);
+  const [archive, setArchive] = useState(null);
   const [offline, setOffline] = useState(false);
-  const [selected, setSelected] = useState(null);
-  const [importing, setImporting] = useState(false);
-  const [settings, setSettings] = useState(false);
-  const [help, setHelp] = useState(false);
+  const [customCases, setCustomCases] = useState(readCustomCases);
+  const [saveError, setSaveError] = useState("");
+  const [preview, setPreview] = useState(null);
+  const [draft, setDraft] = useState(readSetupDraft);
+  const [chosen, setSelected] = useState(null);
+  const [editing, setEditing] = useState(null);
+  const [modal, setModal] = useState(null);
   const [reload, setReload] = useState(0);
-  const searchRef = useRef(null);
+  const returnFocus = useRef(null);
+
   useEffect(() => {
     const controller = new AbortController();
-    const timeout = setTimeout(() => {
-      setLoading(true);
-      api(
-        `/cases?q=${encodeURIComponent(query)}&category=${encodeURIComponent(category)}&offset=${offset}&limit=9`,
-        undefined,
-        controller.signal,
-      )
-        .then((result) => {
-          setData(result);
-          setOffline(false);
-        })
-        .catch(() => {
-          if (controller.signal.aborted) return;
-          const items = CASES.filter((item) =>
-            `${item.title} ${item.subtitle} ${item.facts}`
-              .toLowerCase()
-              .includes(query.toLowerCase()),
-          ).map((item) => ({
-            ...item,
-            source_label: "Fictional quick drill",
-            brief_note:
-              "A fictional warm-up proposition from the original practice set.",
-          }));
-          setData({ items, total: items.length, categories: [] });
-          setOffline(true);
-        })
-        .finally(() => {
-          if (!controller.signal.aborted) setLoading(false);
-        });
-    }, 180);
-    return () => {
-      clearTimeout(timeout);
-      controller.abort();
-    };
-  }, [query, category, offset, reload]);
-  const browse = () => {
-    document
-      .getElementById("case-library")
-      ?.scrollIntoView({
-        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
-          ? "instant"
-          : "smooth",
+    api("/cases?limit=100", undefined, controller.signal)
+      .then((result) => {
+        setArchive(result.items);
+        setOffline(false);
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setArchive(drills);
+        setOffline(true);
       });
-    searchRef.current?.focus({ preventScroll: true });
-  };
+    return () => controller.abort();
+  }, [reload]);
+
+  const cases = [...customCases, ...(archive || [])];
+  const selected = chosen || (draft && cases.find((item) => item.id === draft.caseId));
+  const categories = [...new Set(cases.map((item) => item.category))].sort();
+  const matching = filterCases(cases, query, category);
+  const loading = archive === null;
+
+  function openPreview(item, trigger) {
+    returnFocus.current = trigger;
+    setPreview(item);
+  }
+
+  function clearFilters() {
+    setQuery("");
+    setCategory("");
+    setVisible(pageSize);
+  }
+
+  function backToLibrary() {
+    saveSetupDraft(null);
+    setDraft(null);
+    setSelected(null);
+    requestAnimationFrame(() => returnFocus.current?.focus());
+  }
+
   return (
-    <div className="game-home">
-      <header className="game-header">
-        <a className="game-logo" href="/" aria-label="Themis home">
-          <span className="logo-mark">T</span>THEMIS
-          <span className="logo-subtitle">MOOT COURT</span>
-        </a>
-        <nav aria-label="Main navigation">
-          <button className="nav-active" onClick={browse}>
-            Case files
-          </button>
-          <button onClick={() => setHelp(true)}>How to play</button>
-          <button
-            className="icon-button"
-            aria-label="Open settings"
-            onClick={() => setSettings(true)}
-          >
-            ⚙
-          </button>
-        </nav>
-      </header>
-      <main className="home-main">
-        <section className="game-welcome">
-          <div className="welcome-stage">
-            <CourtStage compact>
-              <div className="stage-title">
-                <span>TAKE YOUR PLACE AT THE BENCH</span>
-                <h1>
-                  All rise.
-                  <br />
-                  <em>You’re up.</em>
-                </h1>
-              </div>
-              <div className="preview-dialogue">
-                <span className="dialogue-name">THE BENCH</span>
-                <p>Well, counsel. Shall we hear your case?</p>
-                <span aria-hidden="true">▼</span>
-              </div>
-            </CourtStage>
-          </div>
-          <div className="play-menu">
-            <span className="small-caps">THE COURT IS OPEN</span>
-            <h2>
-              A battle of
-              <br />
-              <span>better arguments.</span>
-            </h2>
-            <p>
-              Pick a side. Read the room.
-              <br />
-              Give the bench something to think about.
-            </p>
-            <button className="primary-button big-play" onClick={browse}>
-              <span>Choose a case</span>
-              <span aria-hidden="true">▶</span>
-            </button>
-            <button
-              className="import-button"
-              onClick={() => setImporting(true)}
-            >
-              <span className="mini-folder" aria-hidden="true">
-                ▤
-              </span>
-              <span>
-                <strong>Bring your own case</strong>
-                <small>Your moot proposition. Ready to play.</small>
-              </span>
-              <span aria-hidden="true">↗</span>
-            </button>
-            <div className="play-menu-bottom">
-              <span>
-                <i className="status-dot" /> SOLO OR LOCAL DUEL
-              </span>
-              <span>3 ROUNDS</span>
+    <>
+      <div hidden={!!selected} className="game-home">
+        <header className="site-header">
+          <div className="site-nav">
+            <a className="game-logo" href="/" aria-label="Themis home">
+              <Brand subtitle />
+            </a>
+            <div className="site-actions">
+              <button className="help-link" onClick={() => setModal("help")}>How to play</button>
+              <button
+                className="icon-button"
+                aria-label="Open settings"
+                onClick={() => setModal("settings")}
+              >
+                ⚙
+              </button>
+
             </div>
           </div>
-        </section>
-        <section
-          className="case-library"
-          id="case-library"
-          aria-labelledby="library-title"
-        >
-          <div className="library-title-row">
-            <div>
-              <span className="small-caps">FROM THE RECORD ROOM</span>
-              <h2 id="library-title">
-                Choose your next case
-                <span className="count-bubble">
-                  {loading ? "…" : data.total}
-                </span>
-              </h2>
-            </div>
-            <button className="quiet-button" onClick={() => setImporting(true)}>
-              + Your case file
-            </button>
-          </div>
-          <div className="library-tools">
-            <label className="library-search">
-              <span aria-hidden="true">⌕</span>
-              <input
-                ref={searchRef}
-                aria-label="Search cases"
-                placeholder="Search a case, right, article or legal issue…"
-                value={query}
-                onChange={(e) => {
-                  setQuery(e.target.value);
-                  setOffset(0);
+        </header>
+
+        <main className="home-main">
+          <nav className="folder-tabs" aria-label="Case library">
+            <a href="#case-library" aria-current="page">Case library</a>
+              <button
+                className="filing-tab"
+                aria-label="Bring your own case"
+                onClick={(event) => {
+                  returnFocus.current = event.currentTarget;
+                  setModal("import");
                 }}
-                maxLength={200}
-              />
-              {query && (
-                <button
-                  className="icon-button"
-                  aria-label="Clear search"
-                  onClick={() => {
-                    setQuery("");
-                    setOffset(0);
+              >
+                <span aria-hidden="true">＋</span> Add a case
+              </button>
+          </nav>
+          <section
+            className="case-library"
+            id="case-library"
+            aria-labelledby="case-list-heading"
+          >
+            <div className="library-heading">
+              <div>
+                <h1 id="case-list-heading">Choose your next case</h1>
+                <p>
+                  Open a file to read the story and choose which side to argue.
+                </p>
+              </div>
+              {!loading && (
+                <span className="library-count">
+                  {matching.length} {matching.length === 1 ? "case" : "cases"}
+                </span>
+              )}
+            </div>
+            {!query && !category && cases.length > 0 && (
+              <DocketPick cases={cases} onPreview={openPreview} />
+            )}
+            <div className="library-tools">
+              <div className="library-search">
+                <span aria-hidden="true" className="search-glyph" />
+                <input
+                  type="search"
+                  aria-label="Search cases"
+                  placeholder="Search by case, issue, or law"
+                  value={query}
+                  maxLength={200}
+                  onChange={(event) => {
+                    setQuery(event.target.value);
+                    setVisible(pageSize);
+                  }}
+                />
+                {query && (
+                  <button
+                    className="icon-button clear-search"
+                    aria-label="Clear search"
+                    onClick={() => {
+                      setQuery("");
+                      setVisible(pageSize);
+                    }}
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+              <label className="category-filter">
+                <span className="sr-only">Filter by category</span>
+                <select
+                  value={category}
+                  onChange={(event) => {
+                    setCategory(event.target.value);
+                    setVisible(pageSize);
                   }}
                 >
-                  ×
-                </button>
-              )}
-            </label>
-            <label className="category-filter">
-              <span className="sr-only">Filter by category</span>
-              <select
-                value={category}
-                onChange={(e) => {
-                  setCategory(e.target.value);
-                  setOffset(0);
-                }}
-              >
-                <option value="">All subjects</option>
-                {data.categories.map((item) => (
-                  <option key={item} value={item}>
-                    {item}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          {offline && (
-            <div className="library-notice" role="status">
-              The record room is offline. These quick drills are available while
-              you reconnect.{" "}
-              <button
-                onClick={() => {
-                  setCategory("");
-                  setOffset(0);
-                  setReload((r) => r + 1);
-                }}
-              >
-                Retry library
-              </button>
+                  <option value="">All subjects</option>
+                  {categories.map((item) => (
+                    <option key={item}>{item}</option>
+                  ))}
+                </select>
+              </label>
             </div>
-          )}
-          <div
-            className={`case-shelf ${loading ? "shelf-loading" : ""}`}
-            aria-busy={loading}
-          >
-            {loading
-              ? Array.from({ length: 6 }, (_, i) => (
-                  <div className="case-skeleton" key={i} aria-hidden="true" />
-                ))
-              : data.items.map((item, i) => (
-                  <button
-                    className={`game-case-card case-color-${i % 3}`}
-                    key={item.id}
-                    onClick={() => setSelected(item)}
-                  >
-                    <div className="folder-tab">{item.year || "CASE FILE"}</div>
-                    <div className="case-card-paper">
-                      <div className="case-card-meta">
-                        <span>{item.category}</span>
-                        <span aria-hidden="true">↗</span>
-                      </div>
-                      <h3>{item.title}</h3>
-                      <p>{item.issues?.[0] || item.subtitle}</p>
-                      <div className="case-card-bottom">
-                        <span>{item.source_label || "Court archive"}</span>
-                        <span>OPEN FILE →</span>
-                      </div>
-                    </div>
-                  </button>
-                ))}
-          </div>
-          {!loading && data.total === 0 && (
-            <div className="empty-library">
-              <span aria-hidden="true">▤</span>
-              <h3>No matching files.</h3>
-              <p>
-                Try a case name, a right or an article number. Or bring your own
-                proposition.
+            {saveError && (
+              <p className="library-notice" role="status">
+                {saveError}
               </p>
-              <button
-                className="quiet-button"
-                onClick={() => {
-                  setQuery("");
-                  setCategory("");
-                  setOffset(0);
-                }}
-              >
-                Clear filters
-              </button>
-              <a
-                href={`https://indiankanoon.org/search/?formInput=${encodeURIComponent(query)}`}
-                target="_blank"
-                rel="noreferrer"
-              >
-                Search Indian Kanoon ↗
-              </a>
-            </div>
-          )}
-          {!loading && !offline && data.total > 9 && (
-            <div className="library-pagination">
-              <span>
-                {offset + 1}–{Math.min(offset + 9, data.total)} of {data.total}{" "}
-                matters
-              </span>
-              <div className="button-row">
+            )}
+            {offline && (
+              <div className="library-notice" role="status">
+                The record room is offline. You can still browse fictional quick
+                drills.{" "}
                 <button
-                  className="quiet-button"
-                  disabled={offset === 0}
-                  onClick={() => setOffset((n) => Math.max(0, n - 9))}
+                  className="text-button"
+                  onClick={() => {
+                    setArchive(null);
+                    setOffline(false);
+                    setCategory("");
+                    setReload((value) => value + 1);
+                  }}
                 >
-                  ← Previous
-                </button>
-                <button
-                  className="quiet-button"
-                  disabled={offset + 9 >= data.total}
-                  onClick={() => setOffset((n) => n + 9)}
-                >
-                  Next files →
+                  Retry library
                 </button>
               </div>
+            )}
+            <div className="case-shelf" aria-busy={loading}>
+              {loading && customCases.length === 0
+                ? Array.from({ length: 6 }, (_, index) => (
+                    <div
+                      className="case-skeleton"
+                      key={index}
+                      aria-hidden="true"
+                    />
+                  ))
+                : matching.slice(0, visible).map((item) => (
+                    <button
+                      className={
+                        "game-case-card folder-" +
+                        (folderColors[item.category] || "violet")
+                      }
+                      key={item.id}
+                      onClick={(event) =>
+                        openPreview(item, event.currentTarget)
+                      }
+                    >
+                      <div className="case-card-meta">
+                        <span className="case-year">{item.year}</span>
+                        <span className="case-category">{item.category}</span>
+                      </div>
+                      <h3>{caseFile(item).headline}</h3>
+                      {caseFile(item).headline !== item.title && <p>{item.title}</p>}
+                      <div className="case-card-bottom">
+                        <span>{item.source_label}</span>
+                        <span className="open-file">
+                          Preview <span aria-hidden="true">↗</span>
+                        </span>
+                      </div>
+                    </button>
+                  ))}
             </div>
-          )}
-        </section>
-      </main>
-      {selected && (
-        <CaseSetup selectedCase={selected} onClose={() => setSelected(null)} />
-      )}
-      {importing && (
-        <BringCase
-          onClose={() => setImporting(false)}
-          onReady={(item) => {
-            setImporting(false);
-            setSelected(item);
-          }}
-        />
-      )}
-      {settings && (
-        <GameDialog title="Settings" onClose={() => setSettings(false)}>
-          <h2>Behind the bench</h2>
-          <ConnectionSettings expanded />
-        </GameDialog>
-      )}
-      {help && (
-        <GameDialog title="How to play" onClose={() => setHelp(false)}>
-          <div className="how-to">
-            <h2>
-              Think fast.
-              <br />
-              Take your time.
-            </h2>
-            <ol>
-              <li>
-                <strong>Pick the fight.</strong>
-                <p>
-                  Open an archive case or bring a moot proposition. Read the
-                  facts, issues and positions before choosing a side.
-                </p>
-              </li>
-              <li>
-                <strong>Make your opening.</strong>
-                <p>
-                  Play solo against computer counsel or share a device with a
-                  friend. The petitioner always opens.
-                </p>
-              </li>
-              <li>
-                <strong>Face the bench.</strong>
-                <p>
-                  Submit an argument. Read the ruling and answer any question.
-                  Continue when you’re ready—there’s no countdown.
-                </p>
-              </li>
-              <li>
-                <strong>Finish the hearing.</strong>
-                <p>
-                  Three rounds: opening, rebuttal and closing. Your scorecard
-                  and court record are yours to download.
-                </p>
-              </li>
-            </ol>
-            <p className="form-note">
-              Courtroom practice, not a real ruling. Archive briefs may include
-              the historical outcome; argue the supplied issue, not a memorised
-              winner. Session work clears when this tab reloads.
+            {!loading && matching.length === 0 && (
+              <div className="empty-library">
+                <h3>No matching files.</h3>
+                <p>Try another case name, issue or law.</p>
+                <div className="button-row">
+                  <button className="quiet-button" onClick={clearFilters}>
+                    Clear filters
+                  </button>
+                  {query && (
+                    <a
+                      className="quiet-button"
+                      href={`https://indiankanoon.org/search/?formInput=${encodeURIComponent(query)}`}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      Search Indian Kanoon ↗
+                    </a>
+                  )}
+                </div>
+              </div>
+            )}
+            {matching.length > visible && (
+              <div className="library-pagination">
+                <span>
+                  Showing {visible} of {matching.length} cases
+                </span>
+                <button
+                  className="quiet-button"
+                  onClick={() => setVisible((count) => count + pageSize)}
+                >
+                  Show more cases ↓
+                </button>
+              </div>
+            )}
+          </section>
+        </main>
+      </div>
+      {preview && (
+        <GameDialog
+          title="Case file"
+          className="preview-file"
+          onClose={() => setPreview(null)}
+        >
+          <div className="case-detail-top">
+            <span className="case-category">{preview.category}</span>
+            <h2>{preview.title}</h2>
+            <p className="field-help">
+              {[preview.source_label, preview.year].filter(Boolean).join(" · ")}
             </p>
+          </div>
+          <div className="brief-content preview-brief">
+            <section>
+              <h3>Story overview</h3>
+              <p>{caseOverview(caseFile(preview).brief)}</p>
+            </section>
+            <section>
+              <h3>Question for the bench</h3>
+              <p>{preview.issues[0]}</p>
+            </section>
+            {saveError && <p className="form-note" role="status">{saveError}</p>}
+            {customCases.some((item) => item.id === preview.id) && (
+              <button className="quiet-button" onClick={() => {
+                setEditing(preview);
+                setPreview(null);
+                setModal("import");
+              }}>Edit case file</button>
+            )}
             <button
               className="primary-button"
               onClick={() => {
-                setHelp(false);
-                browse();
+                setSelected(preview);
+                setPreview(null);
               }}
             >
-              Got it. Find a case →
+              Take this case <span aria-hidden="true">→</span>
             </button>
           </div>
         </GameDialog>
       )}
-    </div>
+      {selected && (
+        <CaseSetup draft={draft?.caseId === selected.id ? draft : undefined} selectedCase={selected} onClose={backToLibrary} saveError={saveError} />
+      )}
+      {modal === "import" && (
+        <BringCase
+          initialCase={editing}
+          onClose={() => {
+            setPreview(editing);
+            setEditing(null);
+            setModal(null);
+          }}
+          onReady={(item) => {
+            const next = [item, ...customCases.filter((saved) => saved.id !== item.id)];
+            setCustomCases(next);
+            setSaveError(
+              writeCustomCase(item)
+                ? ""
+                : "Browser storage is unavailable. This case is available until the page reloads.",
+            );
+            clearFilters();
+            setModal(null);
+            if (editing) setPreview(item);
+            else setSelected(item);
+            setEditing(null);
+          }}
+        />
+      )}
+      {modal === "settings" && (
+        <GameDialog title="Settings" onClose={() => setModal(null)}>
+          <ConnectionSettings expanded />
+        </GameDialog>
+      )}
+      {modal === "help" && (
+        <GameDialog title="How to play" onClose={() => setModal(null)}>
+          <div className="how-to">
+            <h2>How a hearing works</h2>
+            <ol>
+              <li>
+                Preview a case and read its facts, issues, and authorities.
+              </li>
+              <li>
+                Choose a side against AI or share this device with a second
+                player. The petitioner opens.
+              </li>
+              <li>
+                Speak or type your submission. Read or listen to the ruling,
+                then continue.
+              </li>
+              <li>
+                After three rounds, review your scores and download the court
+                record.
+              </li>
+            </ol>
+          </div>
+        </GameDialog>
+      )}
+    </>
   );
 }

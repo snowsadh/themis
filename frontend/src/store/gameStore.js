@@ -1,17 +1,16 @@
 import { create } from "zustand";
+import { counselName, OPPONENT_NAMES } from "../utils/opponent";
 
 export const GAME_PHASES = {
   LOBBY: "LOBBY",
-  CASE_SELECT: "CASE_SELECT",
   COURTROOM: "COURTROOM",
   VERDICT: "VERDICT",
 };
-export const TURN_STATES = {
-  PETITIONER: "PETITIONER",
-  RESPONDENT: "RESPONDENT",
-  JUDGE: "JUDGE",
-  END: "END",
-};
+export const ROUND_TITLES = [
+  "Opening arguments",
+  "Rebuttals",
+  "Closing submissions",
+];
 export const CRITERIA = {
   legal_application: "Legal application",
   issue_relevance: "Issue relevance",
@@ -26,25 +25,70 @@ const emptyScore = () => ({
 const session = () => ({
   phase: GAME_PHASES.LOBBY,
   selectedCase: null,
-  turnState: "PETITIONER",
   currentSpeaker: "petitioner",
   scores: { petitioner: emptyScore(), respondent: emptyScore() },
   transcript: [],
   judgeMessage: null,
-  isJudgeSpeaking: false,
-  isInterrupting: false,
-  judgeInterruptContext: null,
   roundNumber: 1,
-  maxRounds: 3,
   retryCountBySpeaker: { petitioner: 0, respondent: 0 },
   verdict: null,
   error: "",
   provider: "",
   drafts: { petitioner: "", respondent: "" },
+  notes: { petitioner: "", respondent: "" },
+  turnSeconds: 0,
+  fishAudio: false,
+  counselProvider: "configured",
+  character: "phoenix",
+  customCounselName: "",
+  readAloud: true,
   sessionId: 0,
   pendingBot: null,
   pendingRuling: null,
 });
+
+const hearingKey = "themis.hearing.v1";
+const hearingFields = [
+  ...Object.keys(session()),
+  "matchMode",
+  "humanSide",
+  "petitionerName",
+  "respondentName",
+];
+
+function restoredHearing() {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(hearingKey));
+    if (
+      !saved?.selectedCase ||
+      ![GAME_PHASES.COURTROOM, GAME_PHASES.VERDICT].includes(saved.phase)
+    )
+      return {};
+    const hearing = Object.fromEntries(
+      hearingFields
+        .filter((key) => key in saved)
+        .map((key) => [key, saved[key]]),
+    );
+    if (hearing.matchMode === "1VBOT") {
+      const botName =
+        hearing.humanSide === "respondent"
+          ? "petitionerName"
+          : "respondentName";
+      hearing.character = Object.hasOwn(OPPONENT_NAMES, hearing.character)
+        ? hearing.character
+        : "phoenix";
+      hearing[botName] = counselName(hearing.counselProvider, hearing.character, hearing.customCounselName);
+    }
+    hearing.options = {
+      openai_key: "",
+      openai_model: saved.openaiModel || "",
+      allow_fallback: saved.allowFallback === true,
+    };
+    return hearing;
+  } catch {
+    return {};
+  }
+}
 
 export const useGameStore = create((set, get) => ({
   ...session(),
@@ -52,16 +96,24 @@ export const useGameStore = create((set, get) => ({
   humanSide: "petitioner",
   petitionerName: "Counsel A",
   respondentName: "Counsel B",
-  theme: "dark",
-  voiceEnabled: false,
-  options: { openai_key: "", openai_model: "", allow_fallback: true },
+  saveFailed: false,
+  options: { openai_key: "", openai_model: "", allow_fallback: false },
+  ...restoredHearing(),
   setOptions: (options) =>
     set((state) => ({ options: { ...state.options, ...options } })),
-  toggleTheme: () =>
-    set((state) => ({ theme: state.theme === "dark" ? "light" : "dark" })),
-  toggleVoice: () => set((state) => ({ voiceEnabled: !state.voiceEnabled })),
+  setCounsel: (provider, character, customName) =>
+    set((state) => ({
+      counselProvider: provider,
+      character,
+      customCounselName: customName,
+      [state.humanSide === "respondent" ? "petitionerName" : "respondentName"]:
+        counselName(provider, character, customName),
+    })),
+  setReadAloud: (readAloud) => set({ readAloud }),
   setDraft: (side, text) =>
     set((state) => ({ drafts: { ...state.drafts, [side]: text } })),
+  setNotes: (side, text) =>
+    set((state) => ({ notes: { ...state.notes, [side]: text } })),
   setError: (error) => set({ error }),
   startGame: (config) =>
     set((state) => ({
@@ -78,28 +130,13 @@ export const useGameStore = create((set, get) => ({
         },
       ],
     })),
-  beginJudgePhase: () => set({ turnState: "JUDGE", error: "" }),
-  restoreTurn: (side) =>
-    set({ turnState: side.toUpperCase(), currentSpeaker: side }),
-  setJudgeMessage: (message, interrupting = false) =>
-    set({ judgeMessage: message, isInterrupting: interrupting }),
-  addTranscript: (entry) =>
-    set((state) => ({
-      transcript: [
-        ...state.transcript,
-        {
-          ...entry,
-          id: crypto.randomUUID(),
-          timestamp: new Date().toLocaleTimeString(),
-        },
-      ],
-    })),
-  updateScores: (side, evaluation) =>
+  acceptRuling: (side, text, bot, evaluation) =>
     set((state) => {
       const history = [
         ...state.scores[side].history,
         {
           ...evaluation.delta_scores,
+          previousTotal: state.scores[side].total,
           feedback: evaluation.judge_response,
           notes: evaluation.judge_notes,
           round: state.roundNumber,
@@ -120,17 +157,34 @@ export const useGameStore = create((set, get) => ({
       const total = Math.round(
         ((values.reduce((a, b) => a + b, 0) / values.length + 3) / 6) * 100,
       );
+      const timestamp = new Date().toLocaleTimeString();
+      const interrupt = !evaluation.speaker_switch;
       return {
+        transcript: [
+          ...state.transcript,
+          { id: crypto.randomUUID(), timestamp, type: side, text, bot, name: state[side + "Name"], round: state.roundNumber },
+          {
+            id: crypto.randomUUID(),
+            timestamp,
+            type: "judge",
+            text: evaluation.judge_response,
+            speaker: side,
+            interrupt,
+            evaluation,
+          },
+        ],
+        drafts: bot ? state.drafts : { ...state.drafts, [side]: "" },
+        judgeMessage: evaluation.judge_response,
+        pendingBot: null,
+        pendingRuling: { side, interrupt, botArgument: bot ? text : null },
         scores: { ...state.scores, [side]: { ...averages, total, history } },
         provider: evaluation.provider,
       };
     }),
   finishTurn: (side, interrupt) => {
     const state = get();
-    if (interrupt && state.retryCountBySpeaker[side] < 2) {
+    if (interrupt) {
       set({
-        turnState: side.toUpperCase(),
-        currentSpeaker: side,
         retryCountBySpeaker: {
           ...state.retryCountBySpeaker,
           [side]: state.retryCountBySpeaker[side] + 1,
@@ -138,13 +192,12 @@ export const useGameStore = create((set, get) => ({
       });
       return;
     }
-    if (side === "respondent" && state.roundNumber === state.maxRounds) {
+    if (side === "respondent" && state.roundNumber === ROUND_TITLES.length) {
       get().generateVerdict();
       return;
     }
     const next = side === "petitioner" ? "respondent" : "petitioner";
     set({
-      turnState: next.toUpperCase(),
       currentSpeaker: next,
       roundNumber: state.roundNumber + (side === "respondent" ? 1 : 0),
       retryCountBySpeaker: { ...state.retryCountBySpeaker, [side]: 0 },
@@ -170,9 +223,38 @@ export const useGameStore = create((set, get) => ({
     set({
       verdict: { winnerSide, margin },
       phase: GAME_PHASES.VERDICT,
-      turnState: "END",
     });
   },
   resetGame: () =>
     set((state) => ({ ...session(), sessionId: state.sessionId + 1 })),
 }));
+
+let saving = false;
+useGameStore.subscribe(() => {
+  if (saving) return;
+  saving = true;
+  queueMicrotask(() => {
+    const state = useGameStore.getState();
+    let failed = false;
+    try {
+      if (state.phase === GAME_PHASES.LOBBY)
+        sessionStorage.removeItem(hearingKey);
+      else
+        sessionStorage.setItem(
+          hearingKey,
+          JSON.stringify({
+            ...Object.fromEntries(
+              hearingFields.map((key) => [key, state[key]]),
+            ),
+            openaiModel: state.options.openai_model,
+            allowFallback: state.options.allow_fallback,
+          }),
+        );
+    } catch {
+      failed = true;
+    }
+    if (state.saveFailed !== failed)
+      useGameStore.setState({ saveFailed: failed });
+    saving = false;
+  });
+});

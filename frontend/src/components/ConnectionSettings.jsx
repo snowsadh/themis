@@ -1,97 +1,98 @@
 import { useEffect, useState } from "react";
 import { useGameStore } from "../store/gameStore";
+import OpponentSelect from "./OpponentSelect";
 import { api } from "../utils/api";
 
 export default function ConnectionSettings({ expanded = false }) {
-  const { options, setOptions } = useGameStore();
+  const { options, setOptions, matchMode, counselProvider, character, customCounselName, setCounsel, phase } =
+    useGameStore();
   const [status, setStatus] = useState(null);
-  const [message, setMessage] = useState("Checking court connection…");
-  async function check() {
-    setMessage("Checking court connection…");
-    try {
-      const result = await api("/health");
-      setStatus(result);
-      setMessage(
-        result.judge_configured
-          ? "Backend connected · model configured (not yet tested)"
-          : "Backend connected · add a model or fallback key to hear arguments",
-      );
-    } catch {
-      setStatus(null);
-      setMessage("Backend offline · start the server to hear arguments");
-    }
-  }
+  const [checks, setChecks] = useState(0);
+  const hasFallback =
+    options.allow_fallback && (options.openai_key || status?.openai_configured);
   useEffect(() => {
-    let cancelled = false;
-    api("/health")
-      .then((result) => {
-        if (!cancelled) {
-          setStatus(result);
-          setMessage(
-            result.judge_configured
-              ? "Backend connected · model configured (not yet tested)"
-              : "Backend connected · add a model or fallback key to hear arguments",
-          );
-        }
-      })
+    const controller = new AbortController();
+    api("/health", undefined, controller.signal)
+      .then(setStatus)
       .catch(() => {
-        if (!cancelled)
-          setMessage("Backend offline · start the server to hear arguments");
+        if (!controller.signal.aborted) setStatus({ offline: true });
       });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+    return () => controller.abort();
+  }, [checks]);
+
   return (
     <details className="connection-settings" open={expanded}>
-      <summary>
-        Advanced · court connection <span aria-hidden="true">↗</span>
-      </summary>
+      <summary>Model & voice connections</summary>
       <div className="settings-body">
-        <p role="status">{message}</p>
-        <p>
-          The fine-tuned judge is configured in the server’s .env file.{" "}
-          {status?.fine_tuned_configured
-            ? "Its endpoint is configured."
-            : "No fine-tuned endpoint is configured yet."}
+        <p role="status">
+          {!status
+            ? "Checking court connection…"
+            : status.offline
+              ? "Start the backend to hear arguments."
+              : status.fine_tuned_configured
+                ? "Fine-tuned judge endpoint configured. Run a hearing to verify the connection."
+                : status.primary_judge_configured || hasFallback
+                  ? "A judge provider is configured."
+                  : "Set the judge Space or model server in the backend .env."}
         </p>
-        <label className="check-label">
-          <input
-            type="checkbox"
-            checked={options.allow_fallback}
-            onChange={(e) => setOptions({ allow_fallback: e.target.checked })}
-          />{" "}
-          Allow OpenAI fallback if the primary judge fails
-        </label>
         <label>
-          Fallback API key{" "}
+          Your API key
           <input
             type="password"
+            aria-label="Your API key"
             autoComplete="off"
+            maxLength={512}
             value={options.openai_key}
             placeholder={
               status?.openai_configured
                 ? "Server key configured · optional override"
                 : "sk-…"
             }
-            onChange={(e) => setOptions({ openai_key: e.target.value.trim() })}
+            onChange={(event) =>
+              setOptions({ openai_key: event.target.value.trim() })
+            }
           />
         </label>
+        {phase === "COURTROOM" && matchMode === "1VBOT" && (
+          <OpponentSelect
+            locked
+            character={character}
+            connection={status}
+            provider={counselProvider}
+            customName={customCounselName}
+            onNameChange={(name) => setCounsel(counselProvider, character, name)}
+            onChange={(choice, voice) => setCounsel(choice, voice, customCounselName)}
+          />
+        )}
         <label>
-          Fallback model{" "}
+          OpenAI model
           <input
             value={options.openai_model}
             placeholder={status?.openai_model || "gpt-4o-mini"}
             maxLength={120}
-            onChange={(e) =>
-              setOptions({ openai_model: e.target.value.trim() })
+            onChange={(event) =>
+              setOptions({ openai_model: event.target.value.trim() })
             }
           />
         </label>
-        <p className="muted">
-          Changes apply to the next submission. Your override stays in memory
-          until this tab reloads. It is sent only to this backend, then to
-          OpenAI. Fallback calls use your API balance.
+        <label className="check-label">
+          <input
+            type="checkbox"
+            checked={options.allow_fallback}
+            onChange={(event) =>
+              setOptions({ allow_fallback: event.target.checked })
+            }
+          />
+          Allow OpenAI to judge if the configured judge fails
+        </label>
+        <p className="field-help">
+          OpenAI can play opposing counsel. Calls use your API balance. A key
+          entered here stays in memory until this tab reloads.
+        </p>
+        <p className="form-note">
+          {status?.fish_audio_configured
+            ? "Fish Audio receives microphone recordings for transcription and the text you choose to play."
+            : "Set FISH_API_KEY on the backend for Fish Audio. Browser dictation and playback are available where supported."}
         </p>
         <div className="button-row">
           <button
@@ -100,7 +101,13 @@ export default function ConnectionSettings({ expanded = false }) {
           >
             Clear override
           </button>
-          <button className="quiet-button" onClick={check}>
+          <button
+            className="quiet-button"
+            onClick={() => {
+              setStatus(null);
+              setChecks((value) => value + 1);
+            }}
+          >
             Check backend
           </button>
         </div>

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 112">
+  <!-- The petitioner leans into a single raised finger, with her papers under one arm. -->
+  <g stroke-linejoin="round">
+    <path fill="#221530" d="M17 57Q1 59 8 45q-9-11 2-19Q5 10 22 13 30 0 48 8q18 4 17 23L49 61z"/>
+    <path fill="#cf765f" d="m30 34 28-11 5 10-1 7 8 6-8 3q-1 12-16 10l-1 12-18-4z"/>
+    <path fill="#ffb891" d="m37 34 20-7 6 7-3 5 9 7-9 2-1 8-10 2-6-3z"/>
+    <path fill="#211832" d="m50 36 12-4-2 3-8 3zm7 5 4-1-2 3z"/>
+    <path d="m54 51 7-2" stroke="#76324b" fill="none" stroke-width="1.6"/>
+    <path d="m19 34 12-9 5 2" stroke="#fc5d83" fill="none" stroke-width="4"/>
+    <path fill="#211832" d="m29 60 15 5 7-6 12 11 8 16 7-13 10 5-11 22-6 2-11-11 1 21H9l6-38z"/>
+    <path fill="#6e448a" d="m22 65 11-5 6 13-4 20z"/>
+    <path fill="#fff4df" d="m33 59 11 5 5-7 5 5-8 8-2 15-4-13-5 7z"/>
+    <path fill="#ffb891" d="m78 74 1-7-3-7 3-2 4 6 8-18 3 1-5 19 5-4 2 2-7 13z"/>
+    <path fill="#16c7c4" d="m13 84 23-5 6 27-24 6z"/><path d="m17 85 16-4" stroke="#ccffff" stroke-width="2"/>
+    <path fill="#cf765f" d="m17 103 9-6 5 1-1 6-12 5z"/>
+  </g>
+</svg>

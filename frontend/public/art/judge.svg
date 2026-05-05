@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 112">
+  <!-- Low reading glasses, a square fringe and a pencil held over the case file. -->
+  <path fill="#8b7ca5" d="M22 47 19 28Q17 6 44 5q19-8 28 8 15 3 12 25l-8 18z"/>
+  <path fill="#ddb79e" d="m31 27 38-6 3 22-10 18-2 9-20-1 1-12-11-10z"/>
+  <path fill="#f5ddbd" d="M30 28h30l4 12-7 6-2 12-11-1-6-7-9-6z"/>
+  <path fill="#e1dcea" d="M22 31Q20 10 39 8q29-9 39 12l-13-6 6 19-13-13-2 10-7-8-5 7-3-6-11 10z"/>
+  <path d="m29 35 12 1m8-2 12-3" stroke="#322039" stroke-width="2.5"/>
+  <path d="m25 39 16 1-2 6-11-1zm20 1 16-2-3 7-12 1zm-5 1 6-1" fill="none" stroke="#633454" stroke-width="2"/>
+  <path d="m43 51 10-1" stroke="#733f4c" stroke-width="2"/>
+  <path fill="#251a35" d="m36 59 15 8 12-9 16 8 16 36-13 10H5l4-25 11-20z"/>
+  <path fill="#694775" d="m24 68 10-7 6 9-13 20zm50-2 9 15 5 20-13-6z"/>
+  <path fill="#fff5df" d="m37 58 14 7 12-9-2 11-8 3 3 17-7-4-5 5 2-19-7-3z"/>
+  <path fill="#ef5c84" d="m19 74 3-1 11 29-3 1z"/>
+  <path fill="#ebc3a5" d="m15 96 6-9 7 1 4 7-4 4-5-3-4 4zm44 3 7-4 13 3-1 5-22 1z"/>
+  <path fill="#f8e5c9" d="m23 104 36-3 14 6-45 3z"/>
+</svg>

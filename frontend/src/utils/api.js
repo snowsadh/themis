@@ -31,11 +31,14 @@ export async function api(path, body, signal) {
       "The server returned an unreadable response. Check the backend connection and retry.",
     );
   }
-  if (!response.ok)
-    throw new Error(
+  if (!response.ok) {
+    const error = new Error(
       typeof data.detail === "string"
         ? data.detail
         : "The request could not be completed. Please retry.",
     );
+    error.status = response.status;
+    throw error;
+  }
   return data;
 }

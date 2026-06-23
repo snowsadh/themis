@@ -1,33 +1,32 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { GAME_PHASES, useGameStore } from "../store/gameStore";
+import { caseFile } from "../data/library";
 import { api } from "../utils/api";
 
-const historyFor = (state) =>
-  state.transcript
-    .filter((t) => ["judge", "petitioner", "respondent"].includes(t.type))
-    .slice(-60)
-    .map((t) => ({
-      role: t.type[0].toUpperCase() + t.type.slice(1),
-      argument: t.text,
-      speaker: t.speaker || null,
-      interrupt: !!t.interrupt,
-    }));
+function historyFor(entries) {
+  return entries.map((entry) => ({
+    role: entry.type[0].toUpperCase() + entry.type.slice(1),
+    argument: entry.text,
+    speaker: entry.speaker || null,
+    interrupt: !!entry.interrupt,
+  }));
+}
+
+function judgeHistory(transcript, side) {
+  const opposingSide = side === "petitioner" ? "respondent" : "petitioner";
+  const opponent = transcript.findLast((entry) => entry.type === opposingSide);
+  const last = transcript.at(-1);
+  return historyFor([...new Set([opponent, last].filter(Boolean))]);
+}
 
 export function useJudge() {
   const [isProcessing, setIsProcessing] = useState(false);
   const busy = useRef(false);
   const controller = useRef(null);
-  useEffect(
-    () => () => {
-      controller.current?.abort();
-      window.speechSynthesis?.cancel();
-    },
-    [],
-  );
+  useEffect(() => () => controller.current?.abort(), []);
   const cancelRequest = useCallback(() => {
     controller.current?.abort();
     const state = useGameStore.getState();
-    state.restoreTurn(state.currentSpeaker);
     state.setError(
       "Request withdrawn. Your draft is unchanged. Submit again when you’re ready.",
     );
@@ -52,33 +51,39 @@ export function useJudge() {
       !signal.aborted &&
       useGameStore.getState().sessionId === initial.sessionId;
     try {
-      initial.beginJudgePhase();
+      initial.setError("");
       let turnText = text;
       if (isBot) {
-        turnText =
-          initial.pendingBot?.side === side
-            ? initial.pendingBot.text
-            : (
-                await api(
-                  "/counsel",
-                  {
-                    role: side === "petitioner" ? "Petitioner" : "Respondent",
-                    selectedCase: initial.selectedCase,
-                    history: historyFor(initial),
-                    options: initial.options,
-                  },
-                  signal,
-                )
-              ).text;
-        if (!active()) return false;
-        useGameStore.setState({ pendingBot: { side, text: turnText } });
+        if (!initial.pendingBot) {
+          const reply = await api(
+            "/counsel",
+            {
+              role: side === "petitioner" ? "Petitioner" : "Respondent",
+              speaker_name: initial[side + "Name"],
+              selectedCase: {
+                ...initial.selectedCase,
+                facts: caseFile(initial.selectedCase).brief,
+              },
+              history: historyFor(initial.transcript.slice(-60)),
+              options: initial.options,
+              provider: initial.counselProvider,
+            },
+            signal,
+          );
+          if (active())
+            useGameStore.setState({
+              pendingBot: { side, text: reply.text, delivery: reply.delivery },
+            });
+          return true;
+        }
+        turnText = initial.pendingBot.text;
       }
       const { response } = await api(
         "/argue",
         {
           role: side === "petitioner" ? "Petitioner" : "Respondent",
           text: turnText,
-          history: historyFor(initial),
+          history: judgeHistory(initial.transcript, side),
           selectedCase: initial.selectedCase,
           options: initial.options,
         },
@@ -92,42 +97,12 @@ export function useJudge() {
         throw new Error(
           "The bench returned an incomplete ruling. Please retry; no score has been recorded.",
         );
-      const current = useGameStore.getState();
-      current.addTranscript({ type: side, text: turnText, bot: isBot });
-      current.updateScores(side, response);
-      current.addTranscript({
-        type: "judge",
-        text: response.judge_response,
-        speaker: side,
-        interrupt: !response.speaker_switch,
-        evaluation: response,
-      });
-      current.setJudgeMessage(
-        response.judge_response,
-        !response.speaker_switch,
-      );
-      if (!isBot) current.setDraft(side, "");
-      useGameStore.setState({
-        pendingBot: null,
-        pendingRuling: {
-          side,
-          interrupt: !response.speaker_switch,
-          botArgument: isBot ? turnText : null,
-        },
-        turnState: "REVIEW",
-      });
-      if (current.voiceEnabled && window.speechSynthesis) {
-        window.speechSynthesis.cancel();
-        window.speechSynthesis.speak(
-          new SpeechSynthesisUtterance(response.judge_response),
-        );
-      }
+      useGameStore.getState().acceptRuling(side, turnText, isBot, response);
       return true;
     } catch (error) {
       if (active()) {
         const state = useGameStore.getState();
         state.setError(error.message);
-        state.restoreTurn(side);
       }
       return false;
     } finally {

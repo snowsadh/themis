@@ -1,145 +1,118 @@
-import { useRef, useState, useEffect } from "react";
 import { useGameStore } from "../../store/gameStore";
+import { useDictation } from "../../hooks/useDictation";
+import CourtIcon from "../CourtIcon";
 
 export default function CounselPanel({
   side,
   name,
-  isActive,
   isDisabled,
-  isBotControlled,
+  question,
+  round,
+  fishAudio,
+  suspended,
+  onMicStart,
   onSubmit,
 }) {
   const text = useGameStore((state) => state.drafts[side]);
   const setDraft = useGameStore((state) => state.setDraft);
-  const [listening, setListening] = useState(false);
-  const [micError, setMicError] = useState("");
-  const recognition = useRef(null);
-  const supported = !!(
-    window.SpeechRecognition || window.webkitSpeechRecognition
-  );
-  useEffect(() => {
-    if (isDisabled) recognition.current?.abort();
-    return () => recognition.current?.abort();
-  }, [isDisabled]);
-  const submit = () => {
-    if (isDisabled || !text.trim()) return;
-    recognition.current?.stop();
-    onSubmit(text);
-  };
-  function dictate() {
-    if (listening) {
-      recognition.current?.stop();
-      return;
-    }
-    const Recognition =
-      window.SpeechRecognition || window.webkitSpeechRecognition;
-    const rec = new Recognition();
-    recognition.current = rec;
-    rec.lang = "en-IN";
-    rec.continuous = true;
-    rec.interimResults = true;
-    const prefix = text;
-    rec.onresult = (event) => {
-      const words = Array.from(event.results)
-        .map((result) => result[0].transcript)
-        .join(" ");
-      setDraft(side, `${prefix} ${words}`.trim().slice(0, 6000));
-    };
-    rec.onerror = (event) => {
-      setListening(false);
-      setMicError(
-        event.error === "not-allowed"
-          ? "Microphone access was denied. Allow it in browser settings or type your argument."
-          : "Dictation stopped. Your text is safe; you can keep typing.",
-      );
-    };
-    rec.onend = () => setListening(false);
-    try {
-      rec.start();
-      setListening(true);
-      setMicError("");
-    } catch {
-      setMicError(
-        "The microphone could not start. Type your argument instead.",
-      );
-    }
-  }
+  const mic = useDictation(side, fishAudio, suspended);
+
+  const characterCount = Array.from(text).length;
+  const tooLong = characterCount > 6000;
   return (
-    <section
-      className={`counsel-panel ${isActive ? "counsel-active" : "counsel-inactive"} counsel-${side}`}
+    <form
+      className={`counsel-panel counsel-${side}`}
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!isDisabled && !mic.busy && !tooLong && text.trim()) onSubmit(text);
+      }}
     >
       <div className="counsel-header">
         <div className="counsel-avatar" aria-hidden="true">
           {side === "petitioner" ? "P" : "R"}
         </div>
         <div>
-          <p className="eyebrow">{side}</p>
-          <h2 className="counsel-name">{name}</h2>
+          <p className="eyebrow">
+            {side} · {name}
+          </p>
+          <h2 className="counsel-name">
+            {question
+              ? "Reply to the bench"
+              : round === 1
+                ? "Write your opening argument"
+                : round === 2
+                  ? "Write your rebuttal"
+                  : "Make your closing submission"}
+          </h2>
         </div>
       </div>
-      {isBotControlled ? (
-        <div className="counsel-waiting">
-          <span className="quill" aria-hidden="true">
-            ✎
-          </span>
-          <p>
-            {isActive
-              ? "Opposing counsel is preparing…"
-              : "Listening to the proceedings."}
-          </p>
-        </div>
-      ) : (
-        <>
-          <label className="argument-label" htmlFor={`argument-${side}`}>
-            {isActive ? "The floor is yours." : "Prepare your next submission."}
-          </label>
-          <textarea
-            id={`argument-${side}`}
-            value={text}
-            maxLength={6000}
-            onChange={(e) => setDraft(side, e.target.value)}
-            placeholder="State your point, apply it to the facts, then ask for the relief you seek."
-            disabled={isDisabled && isActive}
-            onKeyDown={(e) => {
-              if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-                e.preventDefault();
-                submit();
-              }
-            }}
-          />
-          <div className="composer-meta">
-            <span>{text.length.toLocaleString()} / 6,000</span>
-            <span>Ctrl / ⌘ + Enter to submit</span>
-          </div>
-          <div className="composer-actions">
-            <button
-              className="quiet-button"
-              disabled={isDisabled || !supported}
-              onClick={dictate}
-            >
-              {listening
-                ? "Stop dictation"
-                : supported
-                  ? "Use microphone"
-                  : "Type your argument"}
-            </button>
-            <button
-              className="primary-button"
-              disabled={isDisabled || !text.trim()}
-              onClick={submit}
-            >
-              {isDisabled && isActive
-                ? "Before the bench…"
-                : "Submit argument →"}
-            </button>
-          </div>
-          {micError && (
-            <p className="inline-error" role="status">
-              {micError}
-            </p>
-          )}
-        </>
+      <label className="sr-only" htmlFor={`argument-${side}`}>
+        Your argument
+      </label>
+      <textarea
+        id={`argument-${side}`}
+        value={text}
+        onChange={(event) => setDraft(side, event.target.value)}
+        placeholder="State your point, apply it to the facts, then tell the bench what you’re asking for."
+        disabled={isDisabled}
+        readOnly={mic.busy}
+        onKeyDown={(event) => {
+          if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+            event.preventDefault();
+            event.currentTarget.form.requestSubmit();
+          }
+        }}
+      />
+      <div className="composer-meta">
+        <span>{characterCount.toLocaleString()} / 6,000</span>
+        <span>Ctrl / ⌘ + Enter</span>
+      </div>
+      {tooLong && (
+        <p role="status">
+          Shorten the argument to 6,000 characters before submitting.
+        </p>
       )}
-    </section>
+      <div className="composer-actions">
+        <div className="button-row">
+          {mic.supported && (
+            <button
+              type="button"
+              className="quiet-button mic-button"
+              disabled={isDisabled || (mic.busy && !mic.canStop)}
+              onClick={() => {
+                onMicStart();
+                mic.dictate();
+              }}
+              title={mic.provider}
+            >
+              <CourtIcon name={mic.canStop ? "stop" : "microphone"} />
+              {mic.canStop ? "Stop dictation" : mic.status || "Use microphone"}
+            </button>
+          )}
+          {mic.retry && (
+            <button type="button" className="text-button" onClick={mic.retry}>
+              Retry transcription
+            </button>
+          )}
+        </div>
+        <button
+          className="primary-button"
+          disabled={isDisabled || mic.busy || tooLong || !text.trim()}
+        >
+          {isDisabled ? "Before the bench…" : "Submit argument"}{" "}
+          <span aria-hidden="true">→</span>
+        </button>
+      </div>
+      {mic.status && (
+        <p className="composer-status" role="status">
+          {mic.status} {mic.canStop ? `with ${mic.provider}` : ""}
+        </p>
+      )}
+      {mic.error && (
+        <p className="inline-error" role="status">
+          {mic.error}
+        </p>
+      )}
+    </form>
   );
 }

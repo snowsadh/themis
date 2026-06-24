@@ -1,6 +1,11 @@
-import { useGameStore, CRITERIA } from "../../store/gameStore";
+import { caseFile } from "../../data/library";
+import { hearingRecord } from "./hearingRecord";
+import Brand from "../Brand";
+import { useGameStore, CRITERIA, ROUND_TITLES } from "../../store/gameStore";
+import PersonalNotes from "../Courtroom/PersonalNotes";
 import TranscriptFeed from "../Courtroom/TranscriptFeed";
 import "./Verdict.css";
+
 export default function Verdict() {
   const {
     verdict,
@@ -10,125 +15,222 @@ export default function Verdict() {
     resetGame,
     selectedCase,
     transcript,
+    matchMode,
+    humanSide,
   } = useGameStore();
   if (!verdict) return null;
   const names = { petitioner: petitionerName, respondent: respondentName };
+  const { outcome } = caseFile(selectedCase);
+  const winner = verdict.winnerSide;
+
+  // Each accepted submission adds one history item and one argument to the record.
+  const submissions = Object.fromEntries(
+    Object.keys(names).map((side) => [
+      side,
+      transcript.filter((entry) => entry.type === side),
+    ]),
+  );
+
+  const reviewedRuling = transcript.findLast((entry) =>
+    entry.evaluation && (matchMode !== "1VBOT" || entry.speaker === humanSide)
+  );
+  const reviewedArgument = reviewedRuling && transcript[transcript.indexOf(reviewedRuling) - 1];
+
   function download() {
-    const text = [
-      `THEMIS · Practice hearing`,
-      selectedCase.title,
-      `Result: ${verdict.winnerSide ? names[verdict.winnerSide] + " leads" : "Draw"}`,
-      `${petitionerName}: ${scores.petitioner.total}/100 · ${respondentName}: ${scores.respondent.total}/100`,
-      "",
-      ...transcript.flatMap((t) => [
-        `${t.type.toUpperCase()}: ${t.text}`,
-        t.evaluation ? JSON.stringify(t.evaluation, null, 2) : "",
-        "",
-      ]),
-    ].join("\n");
+    const text = hearingRecord({ selectedCase, transcript, scores, names, winner });
     const url = URL.createObjectURL(
       new Blob([text], { type: "text/plain;charset=utf-8" }),
     );
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "themis-hearing.txt";
-    a.click();
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "themis-hearing.txt";
+    link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
+
   return (
-    <main className="verdict-bg">
-      <div className="verdict-container">
-        <header className="result-header">
-          <span className="game-logo">
-            <span className="logo-mark">T</span>THEMIS
-          </span>
-          <span className="eyebrow">HEARING COMPLETE · THREE ROUNDS</span>
-        </header>
-        <section className="result-intro">
-          <div className="result-stamp" aria-hidden="true">
-            COURT
-            <br />
-            ADJOURNED
-          </div>
-          <p className="eyebrow">{selectedCase.title}</p>
-          <h1>
-            {verdict.winnerSide ? (
-              <>
-                {names[verdict.winnerSide]}
-                <br />
-                <em>carries the day.</em>
-              </>
-            ) : (
-              <>
-                An even match.
-                <br />
-                <em>A case well argued.</em>
-              </>
-            )}
-          </h1>
-          <p>
-            {verdict.winnerSide
-              ? `${verdict.margin} points separate the two sides on this practice scorecard.`
-              : "Both sides finished on the same overall score. Neither side is declared the winner."}
-          </p>
-        </section>
-        <div className="result-scores">
-          {["petitioner", "respondent"].map((side) => (
-            <section
-              className={`result-card ${verdict.winnerSide === side ? "result-lead" : ""}`}
-              key={side}
-            >
-              <img
-                className="result-portrait"
-                src={`/art/${side}.webp`}
-                alt=""
-              />
-              <p className="eyebrow">
-                {side}
-                {verdict.winnerSide === side ? " · LEADING SIDE" : ""}
-              </p>
-              <h2>{names[side]}</h2>
-              <div className="result-total">
-                {scores[side].total}
-                <small>/100</small>
-              </div>
-              {Object.entries(CRITERIA).map(([key, label]) => (
-                <div className="result-metric" key={key}>
-                  <span>{label}</span>
-                  <strong>
-                    {scores[side][key] == null
-                      ? "Not assessed"
-                      : `${scores[side][key].toFixed(1)} / +3`}
-                  </strong>
-                </div>
-              ))}
-              <h3>Last note from the bench</h3>
-              <p>
-                {scores[side].history.at(-1)?.notes ||
-                  scores[side].history.at(-1)?.feedback}
-              </p>
-            </section>
-          ))}
-        </div>
-        <p className="score-explainer">
-          Criterion means use all assessed submissions. Unassessed bench
-          handling is excluded. Overall = (mean of assessed criterion means + 3)
-          ÷ 6 × 100, rounded. This practice result is not a judgment about the
-          actual law or historical outcome.
-        </p>
-        <div className="result-actions">
-          <button className="primary-button" onClick={resetGame}>
-            Try another matter →
-          </button>
+    <main className="verdict-container">
+      <header className="result-header">
+        <span className="game-logo">
+          <Brand />
+        </span>
+        <div className="button-row">
           <button className="quiet-button" onClick={download}>
             Download hearing
           </button>
-          <button className="quiet-button" onClick={() => window.print()}>
-            Print scorecard
+          <button className="primary-button" onClick={resetGame}>
+            Try another matter <span aria-hidden="true">→</span>
           </button>
         </div>
+      </header>
+      <section className="result-intro">
+        <div>
+          <p className="eyebrow">HEARING COMPLETE · THREE ROUNDS</p>
+          <h1>
+            {winner ? (
+              <>
+                {names[winner]} <em>finishes ahead.</em>
+              </>
+            ) : (
+              <>
+                An <em>even match.</em>
+              </>
+            )}
+          </h1>
+          <p className="review-case-title">{selectedCase.title}</p>
+          <p>
+            {winner
+              ? `${verdict.margin} ${verdict.margin === 1 ? "point separates" : "points separate"} the two sides on the practice scorecard.`
+              : "Both sides finished on the same overall score. Neither side is declared the winner."}
+          </p>
+        </div>
+        <div className="final-tally" aria-label="Final scores">
+          {Object.keys(names).map((side) => (
+            <div key={side} className={"tally-" + side}>
+              <img src={"/art/" + side + ".svg"} alt="" />
+              <div>
+                <span>{names[side]}</span>
+                <strong className="result-total">
+                  {scores[side].total}
+                  <small>/100</small>
+                </strong>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+      {reviewedArgument && (
+        <section className="review-rounds" aria-labelledby="coaching-title">
+          <h2 id="coaching-title">Your last exchange with the bench</h2>
+          <div className="round-review-sides">
+            <div className={`review-exchange coaching-${reviewedArgument.type}`}>
+              <h3>{reviewedArgument.name || names[reviewedArgument.type]} · {reviewedArgument.type}</h3>
+              <blockquote>{reviewedArgument.text}</blockquote>
+            </div>
+            <div className="review-exchange">
+              <h3>The bench</h3>
+              <p>{reviewedRuling.evaluation.judge_notes || reviewedRuling.text}</p>
+            </div>
+          </div>
+        </section>
+      )}
+      <section className="review-scores" aria-labelledby="review-score-title">
+        <div className="review-section-heading">
+          <h2 id="review-score-title">Scorecard</h2>
+          <button className="text-button" onClick={() => window.print()}>
+            Print scorecard ↗
+          </button>
+        </div>
+        <div className="result-scores">
+          {Object.keys(names).map((side) => (
+            <article
+              className={`result-card result-${side} ${winner === side ? "result-lead" : ""}`}
+              key={side}
+            >
+              <header>
+                <div className="mini-portrait">
+                  <img src={`/art/${side}.svg`} alt="" />
+                </div>
+                <div>
+                  <p className="eyebrow">{side}</p>
+                  <h3>{names[side]}</h3>
+                </div>
+              </header>
+              {Object.entries(CRITERIA).map(([key, label]) => {
+                const value = scores[side][key];
+                return (
+                  <div className="result-metric" key={key}>
+                    <div>
+                      <span>{label}</span>
+                      <strong>
+                        {value == null
+                          ? "Not assessed"
+                          : `${value.toFixed(1)} / +3`}
+                      </strong>
+                    </div>
+                    {value != null && (
+                      <meter
+                        aria-label={`${label} for ${side}`}
+                        min={-3}
+                        max={3}
+                        value={value}
+                      />
+                    )}
+                  </div>
+                );
+              })}
+              <section className="result-feedback">
+                <h4>Last note from the bench</h4>
+                <p>
+                  {scores[side].history.at(-1)?.notes ||
+                    scores[side].history.at(-1)?.feedback}
+                </p>
+              </section>
+            </article>
+          ))}
+        </div>
+        <p className="score-explainer">
+          The bench scores each submission from −3 to +3 on each criterion. The
+          overall score averages the assessed criteria and converts the result
+          to a 100-point scale.
+        </p>
+      </section>
+      {outcome && (
+        <section className="historical-outcome" aria-labelledby="historical-title">
+          <h2 id="historical-title">What the court decided</h2>
+          <p>{outcome}</p>
+          <a className="source-link" href={selectedCase.source_url} target="_blank" rel="noreferrer">
+            Read the judgment on Indian Kanoon ↗
+          </a>
+        </section>
+      )}
+      <section className="review-rounds" aria-labelledby="review-round-title">
+        <h2 id="review-round-title">Review by round</h2>
+        {ROUND_TITLES.map((title, index) => (
+          <details className="round-review" key={title}>
+            <summary>
+              <span>Round {index + 1}</span> {title}
+            </summary>
+            <div className="round-review-sides">
+              {Object.keys(names).map((side) => (
+                <section key={side}>
+                  <h3>
+                    {names[side]} <small>{side}</small>
+                  </h3>
+                  {scores[side].history.map(
+                    (entry, i) =>
+                      entry.round === index + 1 && (
+                        <div key={i} className="review-exchange">
+                          <blockquote>{submissions[side][i]?.text}</blockquote>
+                          <h4>The bench</h4>
+                          <p>{entry.feedback}</p>
+                          <dl className="exchange-scores">
+                            {Object.entries(CRITERIA).map(([key, label]) => (
+                              <div key={key}><dt>{label}</dt><dd>{entry[key] ?? "Not assessed"}</dd></div>
+                            ))}
+                          </dl>
+                          {entry.notes && entry.notes !== entry.feedback && (
+                            <p className="review-coaching">{entry.notes}</p>
+                          )}
+                        </div>
+                      ),
+                  )}
+                </section>
+              ))}
+            </div>
+          </details>
+        ))}
+      </section>
+      <div className="review-record">
         <TranscriptFeed />
       </div>
+      <section className="review-notes" aria-label="Personal notes">
+        {(matchMode === "1VBOT" ? [humanSide] : Object.keys(names)).map(
+          (side) => (
+            <PersonalNotes key={side} side={side} />
+          ),
+        )}
+      </section>
     </main>
   );
 }

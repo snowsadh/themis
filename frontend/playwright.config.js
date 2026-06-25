@@ -21,6 +21,8 @@ export default defineConfig({
       cwd: "..",
       url: "http://127.0.0.1:8013/health",
       env: {
+        THEMIS_SPACE_URL: "",
+        FISH_API_KEY: "",
         THEMIS_BASE_URL: "http://127.0.0.1:8012/v1",
         THEMIS_MODEL: "test-fixture",
         COUNSEL_BASE_URL: "http://127.0.0.1:8012/v1",

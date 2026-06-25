@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { readFile } from "node:fs/promises";
 import { Buffer } from "node:buffer";
 
 const ARGUMENT = "The measure fails proportionality because less restrictive safeguards can protect the public interest.";
@@ -18,6 +19,8 @@ async function start(page, side = null) {
     await page.getByRole("button", { name: /Two players/ }).click();
   }
   await page.getByRole("button", { name: "Enter the courtroom" }).click();
+  await page.getByRole("checkbox", { name: "Read turns aloud" }).uncheck();
+  await page.getByRole("button", { name: "Begin opening arguments" }).click();
   await expect(page.locator(".hearing-progress")).toContainText("Opening arguments");
 }
 
@@ -36,8 +39,8 @@ async function continueRuling(page, label) {
 
 async function expectRecordCount(page, count) {
   await page.getByRole("button", { name: /The court record/ }).click();
-  await expect(page.getByRole("dialog", { name: "Court record" }).locator(".transcript-entry")).toHaveCount(count);
-  await page.getByRole("button", { name: "Close dialog" }).click();
+  await expect(page.getByRole("region", { name: "Court record" }).locator(".transcript-entry")).toHaveCount(count);
+  await page.getByRole("button", { name: "Case file", exact: true }).click();
 }
 
 async function expectNoOverflow(page) {
@@ -54,11 +57,11 @@ test("local hearing waits for each ruling, completes three rounds and downloads 
   await start(page);
   for (let round = 1; round <= 3; round++) {
     await submit(page, "petitioner");
-    await expect(page.locator(".hearing-progress")).toContainText("A ruling from the bench");
+    await expect(page.locator(".floor-status")).toContainText("A ruling from the bench");
     await expect(page.locator(".hearing-progress")).toContainText(`ROUND ${round} / 3`);
     await expect(page.locator("#argument-respondent")).toHaveCount(0);
     await continueRuling(page, "Hear the respondent");
-    await expect(page.locator(".hearing-progress")).toContainText("Counsel B has the floor");
+    await expect(page.locator(".floor-status")).toContainText("Counsel B has the floor");
     await submit(page, "respondent");
     await continueRuling(page, round === 3 ? "See the scorecard" : "Begin next round");
   }
@@ -66,9 +69,22 @@ test("local hearing waits for each ruling, completes three rounds and downloads 
   await expect(page.locator(".result-intro")).toContainText("Counsel A");
   await expect(page.locator(".result-total").first()).toContainText("83");
   await expect(page.locator(".transcript-entry")).toHaveCount(13);
+  const opening = page.locator(".round-review").first();
+  await opening.locator("summary").click();
+  await expect(opening.locator(".review-exchange blockquote")).toHaveText([ARGUMENT, ARGUMENT]);
+  await expect(opening.locator(".review-exchange h4")).toHaveText(["The bench", "The bench"]);
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download hearing" }).click();
-  expect((await download).suggestedFilename()).toBe("themis-hearing.txt");
+  const file = await download;
+  expect(file.suggestedFilename()).toBe("themis-hearing.txt");
+  const record = await readFile(await file.path(), "utf8");
+  expect(record).toContain("Round 2 · Rebuttals");
+  expect(record).toContain("Counsel B · respondent");
+  expect(record).toContain("Legal application:");
+  expect(record).not.toContain("delta_scores");
+  await expect(page.getByRole("heading", {name:"What the court decided"})).toBeVisible();
+  await expect(page.getByRole("link", {name:/Read the judgment/})).toHaveAttribute("href", /501198/);
+  await expect(page.getByRole("region", {name:"Your last exchange with the bench"})).toContainText(ARGUMENT);
   await page.getByRole("button", { name: "Try another matter" }).click();
   await expect(page.getByRole("heading", { name: /Choose your next case/ })).toBeVisible();
   expect(errors).toEqual([]);
@@ -86,7 +102,7 @@ for (const side of ["petitioner", "respondent"]) {
       await continueRuling(page, side === "petitioner" ? "Hear the respondent" : round === 3 ? "See the scorecard" : "Begin next round");
       if (side === "petitioner") {
         await expect(page.locator(".opponent-submission")).toBeVisible();
-        await page.getByText("Read opposing counsel’s submission", { exact: true }).click();
+        await expect(page.locator(".opponent-submission p")).toBeVisible();
         await expect(page.locator(".opponent-submission p")).toContainText("safeguards");
         await continueRuling(page, round === 3 ? "See the scorecard" : "Begin next round");
       }
@@ -112,14 +128,16 @@ test("errors preserve the human draft, do not score, and retry records exactly o
   await expect(page.locator("#argument-respondent")).toHaveValue("");
 });
 
-test("two bench follow-ups are allowed, then the hearing moves to opposing counsel", async ({ page }) => {
+test("the judge can retain the speaker three times before handing over", async ({ page }) => {
   await start(page, "petitioner");
   for (let i = 0; i < 3; i++) {
     await submit(page, "petitioner", "FOLLOWUP: Apply proportionality to these facts.");
-    await continueRuling(page, i < 2 ? "Answer the bench" : "Hear the respondent");
+    await continueRuling(page, "Answer the bench");
   }
+  await submit(page, "petitioner");
+  await continueRuling(page, "Hear the respondent");
   await expect(page.locator(".opponent-submission")).toBeVisible();
-  await expectRecordCount(page, 9);
+  await expectRecordCount(page, 11);
   await continueRuling(page, "Begin next round");
   await expect(page.locator(".hearing-progress")).toContainText("ROUND 2 / 3");
   await expect(page.locator("#argument-petitioner")).toBeEnabled();
@@ -187,6 +205,7 @@ test("equal scores produce a draw even with identical counsel names", async ({ p
   await page.getByLabel("Petitioner’s name").fill("Counsel");
   await page.getByLabel("Respondent’s name").fill("Counsel");
   await page.getByRole("button", { name: "Enter the courtroom" }).click();
+  await page.getByRole("button", { name: "Begin opening arguments" }).click();
   for (let round = 0; round < 3; round++) {
     await submit(page, "petitioner", "TIE: Apply proportionality.");
     await continueRuling(page);
@@ -197,19 +216,22 @@ test("equal scores produce a draw even with identical counsel names", async ({ p
   await expect(page.locator(".result-lead")).toHaveCount(0);
 });
 
-test("archive searches substantive issues, filters subjects, paginates and handles no results", async ({ page }) => {
+test("archive searches substantive issues, filters subjects, appends cases and opens the full brief", async ({ page }) => {
   await page.goto("/");
-  await expect(page.locator(".game-case-card")).toHaveCount(9);
+  await expect(page.locator(".game-case-card")).toHaveCount(12);
   const initialTitle = await page.locator(".game-case-card h3").first().textContent();
-  await page.getByRole("button", { name: "Next files" }).click();
-  await expect(page.locator(".library-pagination")).toContainText("10–18 of 56");
-  await expect(page.locator(".game-case-card h3").first()).not.toHaveText(initialTitle);
+  await page.getByRole("button", { name: "Show more cases" }).click();
+  await expect(page.locator(".library-pagination")).toContainText("Showing 24 of 56");
+  await expect(page.locator(".game-case-card")).toHaveCount(24);
+  await expect(page.locator(".game-case-card h3").first()).toHaveText(initialTitle);
   await page.getByLabel("Search cases").fill("Puttaswamy privacy");
   await expect(page.locator(".game-case-card")).toHaveCount(1);
   await page.locator(".game-case-card").click();
-  await expect(page.getByRole("dialog")).toContainText("Petitioner’s position");
-  await expect(page.getByRole("link", { name: /Read the judgment on Indian Kanoon/ })).toHaveAttribute("href", "https://indiankanoon.org/doc/91938676/");
-  await page.getByRole("button", { name: "Close dialog" }).click();
+  await expect(page.getByRole("dialog")).toContainText("Story overview");
+  await page.getByRole("button", { name: "Take this case" }).click();
+  await expect(page.getByRole("heading", { name: "Petitioner’s position" })).toBeVisible();
+  await expect(page.getByRole("link", { name: /Read the judgment on Indian Kanoon/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "Case library", exact: true }).click();
   await page.getByRole("button", { name: "Clear search" }).click();
   await page.getByLabel("Filter by category").selectOption("Education");
   await expect(page.locator(".game-case-card")).toHaveCount(8);
@@ -217,7 +239,7 @@ test("archive searches substantive issues, filters subjects, paginates and handl
   await expect(page.getByRole("heading", { name: "No matching files." })).toBeVisible();
   await expect(page.getByRole("link", { name: "Search Indian Kanoon" })).toHaveAttribute("href", /no-such-case-987xyz/);
   await page.getByRole("button", { name: "Clear filters" }).click();
-  await expect(page.locator(".game-case-card")).toHaveCount(9);
+  await expect(page.locator(".game-case-card")).toHaveCount(12);
 });
 
 test("uploaded moot document is reviewed, edited and sent to the real hearing endpoint", async ({ page }) => {
@@ -230,11 +252,22 @@ test("uploaded moot document is reviewed, edited and sent to the real hearing en
   await page.getByLabel("Facts & proposition").fill(facts);
   await page.getByLabel("Questions for the bench").fill("Does cancellation without notice satisfy natural justice?");
   await page.getByLabel("Authorities / applicable law").fill("Article 19(1)(a), Constitution of India");
-  await page.getByRole("button", { name: "Choose counsel" }).click();
-  await page.getByRole("button", { name: "The brief", exact: true }).click();
+  await page.getByRole("button", { name: "Add case" }).click();
   await expect(page.locator(".brief-content")).toContainText(facts);
+  await page.getByRole("button", { name: "Case library", exact: true }).click();
+  await page.reload();
+  await page.locator(".game-case-card").filter({ hasText: "School moot" }).click();
+  await page.getByRole("button", {name:"Edit case file"}).click();
+  await page.getByLabel("Case title").fill("Revised school moot");
+  await page.getByRole("button", {name:"Save changes"}).click();
+  await expect(page.getByRole("dialog")).toContainText("Revised school moot");
+  await page.reload();
+  await page.getByLabel("Filter by category").selectOption("Your moot");
+  await expect(page.locator(".game-case-card")).toHaveCount(1);
+  await page.locator(".game-case-card").filter({hasText:"Revised school moot"}).click();
   await page.getByRole("button", { name: "Take this case" }).click();
   await page.getByRole("button", { name: "Enter the courtroom" }).click();
+  await page.getByRole("button", { name: "Begin opening arguments" }).click();
   const request = page.waitForRequest(request => request.url().endsWith("/api/argue"));
   await submit(page, "petitioner");
   expect((await request).postDataJSON().selectedCase.facts).toBe(facts);
@@ -256,10 +289,10 @@ test("long imports remain complete and unreadable uploads can be recovered by pa
   await page.getByLabel("Upload case documents").setInputFiles({ name: "long_moot.txt", mimeType: "text/plain", buffer: Buffer.from(fullText) });
   await expect(page.getByLabel("Facts & proposition")).toHaveValue(fullText.trim());
   await expect(page.getByText("The complete extraction is shown.", { exact: false })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Choose counsel" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Add case" })).toBeDisabled();
   await page.getByLabel("Facts & proposition").fill("The edited proposition retains the material facts.");
   await page.getByLabel("Questions for the bench").fill("Was the hearing fair?");
-  await expect(page.getByRole("button", { name: "Choose counsel" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Add case" })).toBeEnabled();
 });
 
 test("multiple uploaded documents retain their content and filenames for review", async ({ page }) => {
@@ -288,11 +321,11 @@ test("a custom case cannot enter court above the combined context budget", async
   await page.getByLabel("Case title").fill("Context budget moot");
   await page.getByLabel("Questions for the bench").fill("Was the hearing fair?");
   await page.getByLabel("Authorities / applicable law").fill(Array(31).fill("a".repeat(1000)).join("\n"));
-  await page.getByRole("button", { name: "Choose counsel" }).click();
+  await page.getByRole("button", { name: "Add case" }).click();
   await expect(page.getByRole("alert")).toContainText("together must fit within 60,000 characters");
   await expect(page.getByRole("button", { name: "Enter the courtroom" })).toHaveCount(0);
   await page.getByLabel("Authorities / applicable law").fill("Article 21, Constitution of India");
-  await page.getByRole("button", { name: "Choose counsel" }).click();
+  await page.getByRole("button", { name: "Add case" }).click();
   await expect(page.getByRole("button", { name: "Enter the courtroom" })).toBeVisible();
 });
 
@@ -304,7 +337,7 @@ test("an unavailable archive offers clearly labelled quick drills and recovers o
   await expect(page.locator(".game-case-card").first()).toContainText("Fictional quick drill");
   await page.unroute("**/api/cases?*");
   await page.getByRole("button", { name: "Retry library" }).click();
-  await expect(page.locator(".game-case-card")).toHaveCount(9);
+  await expect(page.locator(".game-case-card")).toHaveCount(12);
   await expect(page.locator(".library-notice")).toHaveCount(0);
 });
 
@@ -321,20 +354,264 @@ test("mobile keyboard navigation, dialogs and courtroom fit without overflow; se
   await page.keyboard.press("Escape");
   await expect(card).toBeFocused();
   await page.getByRole("button", { name: "Open settings" }).click();
-  await page.getByLabel("Fallback API key").fill("secret-sentinel");
+  await page.getByLabel("Your API key").fill("secret-sentinel");
   expect(await page.evaluate(() => JSON.stringify({ local: localStorage, session: sessionStorage }))).not.toContain("secret-sentinel");
   await page.getByRole("button", { name: "Clear override" }).click();
-  await expect(page.getByLabel("Fallback API key")).toHaveValue("");
+  await expect(page.getByLabel("Your API key")).toHaveValue("");
   await expectNoOverflow(page);
   await page.getByRole("button", { name: "Close dialog" }).click();
   await card.click();
   await page.getByRole("button", { name: "Take this case" }).click();
   await expectNoOverflow(page);
   await page.getByRole("button", { name: "Enter the courtroom" }).click();
+  await page.getByRole("button", { name: "Begin opening arguments" }).click();
   await expect(page.locator("#argument-petitioner")).toBeEnabled();
   await expectNoOverflow(page);
   await submit(page, "petitioner");
   await expect(page.locator(".continue-button")).toBeVisible();
   await expectNoOverflow(page);
-  await page.screenshot({ path: "/tmp/themis-mobile-court.png", fullPage: true });
+});
+
+test("timed turns pause in recess and preserve separate notes across handoffs", async ({ page }) => {
+  await selectCase(page);
+  await page.getByLabel("Time per speaking turn").selectOption("60");
+  await page.clock.install();
+  await page.getByRole("button", { name: "Enter the courtroom" }).click();
+  await page.getByRole("button", { name: "Begin opening arguments" }).click();
+  const clock = page.getByRole("timer");
+  await expect(clock).toBeVisible();
+  await page.clock.runFor(2000);
+  await expect(clock).toContainText("0:58");
+  await page.getByRole("button", { name: "Pause hearing" }).click();
+  await page.clock.runFor(3000);
+  await expect(clock).toContainText("0:58 paused");
+  await page.getByRole("button", { name: "Resume hearing" }).click();
+  await page.locator(".personal-notes summary").click();
+  await page.getByLabel("Personal notes for the petitioner").fill("Private petitioner note");
+  await page.clock.fastForward(60000);
+  await expect(clock).toContainText("Time is up");
+  const request = page.waitForRequest("**/api/argue");
+  await submit(page, "petitioner");
+  expect((await request).postData()).not.toContain("Private petitioner note");
+  await continueRuling(page);
+  await expect(clock).toContainText("1:00");
+  await page.locator(".personal-notes summary").click();
+  await expect(page.getByLabel("Personal notes for the respondent")).toHaveValue("");
+  await submit(page, "respondent");
+  await expect(page.locator(".lead-meter")).toContainText("Counsel A leads by 16 points");
+  await continueRuling(page);
+  await page.locator(".personal-notes summary").click();
+  await expect(page.getByLabel("Personal notes for the petitioner")).toHaveValue("Private petitioner note");
+});
+
+test("Fish Audio dictation fills the editable draft and playback reads the bench", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.speechSynthesis.speak = (line) => { window.spokenRuling = line.text; };
+    navigator.mediaDevices.getUserMedia = async () => new MediaStream();
+    window.MediaRecorder = class {
+      static isTypeSupported() { return true; }
+      start() { this.state = "recording"; }
+      stop() {
+        this.state = "inactive";
+        this.ondataavailable({ data: new Blob(["audio data"]) });
+        this.onstop();
+      }
+    };
+    window.Audio = class {
+      async play() {}
+      pause() {}
+    };
+  });
+  await page.route("**/api/health", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), fish_audio_configured: true } });
+  });
+  await page.route("**/api/voice/transcribe", (route) => {
+    expect(route.request().headers()["content-type"]).toBe("audio/webm");
+    return route.fulfill({ json: { text: "A narrower safeguard was available." } });
+  });
+  await page.route("**/api/voice/speak", (route) => {
+    expect(route.request().postDataJSON().speaker).toBe("judge");
+    return route.fulfill({ contentType: "audio/mpeg", body: "audio data" });
+  });
+  const health = page.waitForResponse("**/api/health");
+  await selectCase(page);
+  await health;
+  await page.getByRole("button", { name: "Enter the courtroom" }).click();
+  await page.getByRole("button", { name: "Begin opening arguments" }).click();
+  await page.getByRole("button", { name: "Read turns aloud" }).click();
+  await page.getByRole("button", { name: "Use microphone" }).click();
+  await page.getByRole("button", { name: "Stop dictation" }).click();
+  await expect(page.getByRole("textbox", { name: "Your argument" })).toHaveValue("A narrower safeguard was available.");
+  const longDraft = "a".repeat(5995);
+  await page.getByLabel("Your argument").fill(longDraft);
+  await page.getByRole("button", {name:"Use microphone"}).click();
+  await page.getByRole("button", {name:"Stop dictation"}).click();
+  await expect(page.getByLabel("Your argument")).toHaveValue(longDraft + " A narrower safeguard was available.");
+  await expect(page.getByRole("button",{name:"Submit argument"})).toBeDisabled();
+  await page.getByLabel("Your argument").fill("A narrower safeguard was available.");
+  await page.route("**/api/voice/speak", route => route.fulfill({status:502,json:{detail:"Voice unavailable"}}));
+  await submit(page, "petitioner");
+  await expect(page.getByRole("button", { name: "Listen to ruling" })).toBeVisible();
+  expect(await page.evaluate(() => window.spokenRuling)).toBeUndefined();
+  await page.getByRole("button", { name: "Listen to ruling" }).click();
+  await expect.poll(() => page.evaluate(() => window.spokenRuling)).toContain("The submission applies");
+  await expect(page.locator(".continue-button")).toBeDisabled();
+  await page.getByRole("button",{name:"Stop audio",exact:true}).click();
+  await continueRuling(page);
+  await page.evaluate(() => { window.spokenRuling = ""; });
+  await submit(page,"respondent");
+  await expect(page.locator(".continue-button")).toBeVisible();
+  expect(await page.evaluate(() => window.spokenRuling)).toBe("");
+});
+
+test("a same-device hearing resumes its draft, notes, speaker and accepted ruling", async ({page}) => {
+  await start(page);
+  await page.getByRole("button", {name:"Read turns aloud", exact:true}).click();
+  await page.locator(".personal-notes summary").click();
+  await page.getByLabel("Personal notes for the petitioner").fill("Private outline");
+  await page.locator("#argument-petitioner").fill("An unfinished submission");
+  await page.reload();
+  await page.getByRole("button", {name: /Begin opening arguments|Continue hearing/}).click();
+  await expect(page.locator("#argument-petitioner")).toHaveValue("An unfinished submission");
+  await page.locator(".personal-notes summary").click();
+  await expect(page.getByLabel("Personal notes for the petitioner")).toHaveValue("Private outline");
+  await submit(page, "petitioner");
+  await expect(page.locator(".continue-button")).toBeVisible();
+  await page.reload();
+  await page.getByRole("button", {name:"Continue hearing"}).click();
+  await expect(page.getByRole("button",{name:"Read turns aloud"})).toHaveAttribute("aria-pressed", "true");
+  await expectRecordCount(page, 3);
+  await continueRuling(page, "Hear the respondent");
+  await expect(page.locator("#argument-respondent")).toBeEnabled();
+});
+
+for (const [character, name] of [["phoenix", "Phoenix Wright (AI)"], ["maya", "Maya Fey (AI)"]]) {
+test(`solo opening waits for ${name} and the judge, notes stay editable`, async ({ page }) => {
+  const speakers = [];
+  let judged = 0;
+  await page.addInitScript(() => {
+    window.Audio = class {
+      async play() { window.finishLine = () => this.onended?.(); }
+      pause() {}
+    };
+  });
+  await page.route("**/api/health", async route => {
+    const response = await route.fetch();
+    await route.fulfill({response, json: {...await response.json(), fish_audio_configured: true, openai_configured: true}});
+  });
+  await page.route("**/api/voice/speak", route => {
+    const speech = route.request().postDataJSON();
+    expect(speech.character).toBe(character);
+    speakers.push(speech.speaker);
+    return route.fulfill({contentType: "audio/mpeg", body: "test"});
+  });
+  page.on("request", r => { if (r.url().endsWith("/api/argue")) judged++; });
+  await page.route("**/api/counsel/check", route => {
+    expect(route.request().postDataJSON().provider).toBe("openai");
+    return route.fulfill({json: {provider: "OpenAI"}});
+  });
+  await page.route("**/api/counsel", route => {
+    expect(route.request().postDataJSON().provider).toBe("openai");
+    return route.fulfill({json: {provider: "OpenAI", text: "The safeguards address the alleged harm."}});
+  });
+  await selectCase(page);
+  await page.getByRole("button", {name: /Solo practice/}).click();
+  await page.getByLabel("Opposing counsel").selectOption(character);
+  await page.getByLabel("Your side").selectOption("respondent");
+  await page.getByRole("button", {name:"Enter the courtroom"}).click();
+  await expect(page.getByText("You represent the respondent.")).toBeVisible();
+  expect(speakers).toEqual([]);
+  const sound = page.getByRole("checkbox", {name:"Read turns aloud"});
+  await expect(sound).toBeChecked();
+  await page.getByRole("button", {name:"Begin opening arguments"}).click();
+  await expect(page.locator(".floor-status")).toHaveText(`${name.split(" ")[0]} speaking`);
+  expect(speakers).toEqual(["counsel"]);
+  expect(judged).toBe(0);
+  await page.getByLabel("Personal notes for the respondent").fill("Reply to the safeguards point");
+  await page.evaluate(() => window.finishLine());
+  await expect(page.locator(".floor-status")).toHaveText("Judge speaking");
+  expect(speakers).toEqual(["counsel", "judge"]);
+  await expect(page.locator(".continue-button")).toBeDisabled();
+  await expect(page.getByRole("button", {name:"Use microphone"})).toHaveCount(0);
+  await page.evaluate(() => window.finishLine());
+  await continueRuling(page, "Hear the respondent");
+  await expect(page.locator("#argument-respondent")).toBeEnabled();
+  await expect(page.getByLabel("Personal notes for the respondent")).toHaveValue("Reply to the safeguards point");
+});
+}
+
+test("unavailable shared opponent offers a personal key or same-device play", async ({ page }) => {
+  let attempts = 0;
+  await page.route("**/api/health", async route => {
+    const response = await route.fetch();
+    await route.fulfill({response, json: {...await response.json(), openai_configured: true}});
+  });
+  await page.route("**/api/counsel/check", route => {
+    attempts++;
+    const req = route.request().postDataJSON();
+    if (attempts === 1) expect(req.provider).toBe("openai");
+    else { expect(req.provider).toBe("personal"); expect(req.options.openai_key).toBe("test-personal"); }
+    return route.fulfill({status:503, json:{detail:"The selected opponent is unavailable."}});
+  });
+  await selectCase(page);
+  await page.getByRole("button", {name:/Solo practice/}).click();
+  await expect(page.getByLabel("Opposing counsel").locator("option")).toHaveText(["Phoenix Wright (AI)", "Maya Fey (AI)", "BYOK setup"]);
+  await page.getByLabel("Opposing counsel").selectOption("maya");
+  await page.getByRole("button", {name:"Enter the courtroom"}).click();
+  await page.getByRole("button", {name:"BYOK setup"}).click();
+  await page.getByLabel("Your API key").fill("test-personal");
+  await page.getByRole("button", {name:"Enter the courtroom"}).click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await page.getByRole("button", {name:"Play with a friend"}).click();
+  await page.getByRole("button", {name:"Enter the courtroom"}).click();
+  await expect(page.getByText("Two players, one device.")).toBeVisible();
+  expect(attempts).toBe(2);
+  expect(await page.evaluate(() => JSON.stringify([localStorage,sessionStorage]))).not.toContain("test-personal");
+});
+
+test("drawing a file previews the displayed case and returns focus to its cover", async ({ page }) => {
+  await page.goto("/");
+  const cover = page.locator(".docket-cover");
+  const firstTitle = await cover.locator("strong").innerText();
+  await page.getByRole("button", { name: "Draw another case" }).click();
+  await expect(cover.locator("strong")).not.toHaveText(firstTitle);
+  const nextTitle = await cover.locator("strong").innerText();
+  await cover.click();
+  await expect(page.getByRole("dialog", { name: "Case file" }).locator("h2")).toHaveText(nextTitle);
+  await page.keyboard.press("Escape");
+  await expect(cover).toBeFocused();
+});
+
+test("personal counsel keeps the chosen name, voice and mute setting across reloads", async ({ page }) => {
+  await page.route("**/api/counsel/check", (route) => route.fulfill({json:{provider:"personal"}}));
+  await page.route("**/api/counsel", (route) => {
+    const request = route.request().postDataJSON();
+    expect(request.speaker_name).toBe("River Vale");
+    expect(request.selectedCase.facts).not.toContain("formulated guidelines");
+    return route.fulfill({json:{text:"The opposing submission addresses the safeguard."}});
+  });
+  await selectCase(page);
+  await page.getByRole("button", {name:/Solo practice/}).click();
+  await page.getByLabel("Opposing counsel", {exact:true}).selectOption("personal");
+  await page.getByLabel("Speaker’s name").fill("River Vale");
+  await page.getByLabel("Counsel voice").selectOption("maya");
+  await page.getByLabel("Your side").selectOption("respondent");
+  await page.getByLabel("Your API key").fill("test-personal");
+  await page.reload();
+  await expect(page.getByLabel("Speaker’s name")).toHaveValue("River Vale");
+  await expect(page.getByLabel("Counsel voice")).toHaveValue("maya");
+  await expect(page.getByLabel("Your API key")).toBeEmpty();
+  await page.getByLabel("Your API key").fill("test-personal");
+  await page.getByRole("button", {name:"Enter the courtroom"}).click();
+  await expect(page.locator(".briefing-copy")).toContainText("River Vale goes next");
+  await page.getByRole("checkbox", {name:"Read turns aloud"}).uncheck();
+  await page.getByRole("button", {name:"Begin opening arguments"}).click();
+  await expect(page.locator(".opponent-submission h2")).toHaveText("River Vale’s argument");
+  await page.reload();
+  await expect(page.getByRole("checkbox", {name:"Read turns aloud"})).not.toBeChecked();
+  await page.getByRole("button", {name:"Continue hearing"}).click();
+  await expect(page.locator(".mini-petitioner h3")).toHaveText("River Vale");
+  await expect(page.locator(".opponent-submission p")).toBeVisible();
+  await expect(page.locator(".continue-button")).toBeEnabled();
 });

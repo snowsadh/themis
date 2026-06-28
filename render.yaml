@@ -5,8 +5,6 @@ services:
     plan: free
     healthCheckPath: /healthz
     envVars:
-      - key: THEMIS_PREVIEW_PASSWORD
-        sync: false
       - key: THEMIS_SPACE_URL
         value: https://snowsadh-themis-judge.hf.space
       - key: THEMIS_MODEL

@@ -2,7 +2,7 @@
 
 Themis is a browser-based moot court simulator where two players argue opposite sides of real Indian cases.  Play against your friend or an AI opponent. You take a side, present your argument and respond to questions from the bench. Every action you take can and will affect your hidden scoreboard matrix in realtime. The judge might press your counsel, interrupt, or pass the floor.
 
-<p align="center"><a href="docs/screenshots/hearing.png"><img src="docs/screenshots/hearing-preview.png" alt="Snow at the lectern during rebuttals against Phoenix"></a></p>
+<p align="center"><a href="docs/screenshots/hearing.png"><img src="docs/screenshots/hearing-preview.png" width="720" alt="Snow at the lectern during rebuttals against Phoenix"></a></p>
 
 ## Is this for me?
 

@@ -1,8 +1,8 @@
 <h1 align="center">Themis</h1>
 
-Themis is a browser-based moot court simulator for arguing Indian cases against an AI opponent or a friend on the same device. You take a side, present your argument and respond to questions from the bench. A fine-tuned judge scores each submission and decides whether to press counsel on a point or give the other side the floor.
+Themis is a browser-based moot court simulator where two players argue opposite sides of real Indian cases.  Play against your friend or an AI opponent. You take a side, present your argument and respond to questions from the bench. Every action you take can and will affect your hidden scoreboard matrix in realtime. The judge might press your counsel, interrupt, or pass the floor.
 
-[![Snow at the lectern during rebuttals against Phoenix](docs/screenshots/hearing.png)](docs/screenshots/hearing.png)
+<p align="center"><a href="docs/screenshots/hearing.png"><img src="docs/screenshots/hearing-preview.png" alt="Snow at the lectern during rebuttals against Phoenix"></a></p>
 
 ## Is this for me?
 
@@ -17,7 +17,7 @@ If you're a law student grinding moots, or just someone who finds courtroom dram
 
 | Case library | Hearing review |
 | --- | --- |
-| [![The D.K. Basu case on the docket above the case folders](docs/screenshots/library.png)](docs/screenshots/library.png) | [![Snow and Phoenix’s final scores and feedback on Snow’s closing argument](docs/screenshots/review.png)](docs/screenshots/review.png) |
+| [![The D.K. Basu case on the docket above the case folders](docs/screenshots/library-preview.png)](docs/screenshots/library.png) | [![Snow and Phoenix’s final scores and feedback on Snow’s closing argument](docs/screenshots/review-preview.png)](docs/screenshots/review.png) |
 
 *The screenshots use a scripted hearing. Click any image to view it at full size.*
 

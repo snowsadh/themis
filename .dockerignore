@@ -1,0 +1,14 @@
+**
+!backend/
+!backend/**
+!frontend/
+!frontend/**
+!utils/
+!utils/data/
+!utils/data/cases.json
+**/.env*
+**/node_modules
+**/dist
+**/__pycache__
+frontend/test-results
+frontend/playwright-report
